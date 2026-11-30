@@ -1,12 +1,15 @@
 import logging
 import time
 import uuid
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database.database import get_db
+from app.dependencies.auth import get_current_active_user
+from app.models.auth_models import User
 from app.models.database_models import CompletionRecord
 from app.schemas.analytics_schema import StatsResponse
 from app.schemas.classifier_schema import (
@@ -29,6 +32,8 @@ from app.services.escalation_service import escalation_service
 from app.services.generation_settings_service import generation_settings_service
 from app.services.model_service import model_service
 from app.services.provider_service import provider_service
+from app.services.metrics_service import metrics_service
+from app.services.nlp_evaluation_service import nlp_evaluation_service
 from app.services.quality_service import quality_service
 from app.services.router_service import (
     NoEligibleProviderError,
@@ -49,8 +54,11 @@ def get_models():
     "/routing-config",
     response_model=RoutingConfig,
 )
-def get_routing_config():
-    return router_service.get_routing_config()
+def get_routing_config(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    return router_service.get_user_routing_config(db, current_user.id)
 
 
 @router.put(
@@ -59,9 +67,11 @@ def get_routing_config():
 )
 def update_routing_config(
     updates: RoutingConfigUpdate,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
 ):
     try:
-        return router_service.update_routing_config(updates)
+        return router_service.update_user_routing_config(updates, db, current_user.id)
     except ValueError as exc:
         raise HTTPException(
             status_code=422,
@@ -69,15 +79,71 @@ def update_routing_config(
         ) from exc
 
 
+def apply_analytics_filters(
+    query,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    provider: str | None = None,
+):
+    if start_date and start_date.strip():
+        val = start_date.strip()
+        try:
+            if "T" in val:
+                dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+            else:
+                dt = datetime.strptime(val, "%Y-%m-%d")
+            query = query.filter(CompletionRecord.created_at >= dt)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid start_date format '{start_date}'. Expected YYYY-MM-DD or ISO-8601.",
+            ) from exc
+
+    if end_date and end_date.strip():
+        val = end_date.strip()
+        try:
+            if "T" in val:
+                dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+            else:
+                dt = datetime.strptime(val, "%Y-%m-%d").replace(
+                    hour=23, minute=59, second=59, microsecond=999999
+                )
+            query = query.filter(CompletionRecord.created_at <= dt)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid end_date format '{end_date}'. Expected YYYY-MM-DD or ISO-8601.",
+            ) from exc
+
+    if provider and provider.strip():
+        prov_norm = provider.strip().lower()
+        if prov_norm != "all":
+            valid = {"ollama", "groq", "gemini", "openai", "claude", "cloudflare"}
+            if prov_norm not in valid:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Invalid provider '{provider}'. Must be one of: 'ollama', 'groq', 'gemini', 'openai', 'claude', 'cloudflare', 'all'.",
+                )
+            query = query.filter(func.lower(CompletionRecord.provider) == prov_norm)
+
+    return query
+
+
 @router.get("/requests", response_model=list[RequestResponse])
 def get_requests(
+    start_date: str | None = None,
+    end_date: str | None = None,
+    provider: str | None = None,
+    limit: int | None = None,
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    return (
-        db.query(CompletionRecord)
-        .order_by(CompletionRecord.created_at.desc())
-        .all()
-    )
+    query = db.query(CompletionRecord).filter(CompletionRecord.user_id == current_user.id)
+    query = apply_analytics_filters(query, start_date=start_date, end_date=end_date, provider=provider)
+    query = query.order_by(CompletionRecord.created_at.desc())
+    if limit is not None and limit > 0:
+        query = query.limit(limit)
+    return query.all()
 
 
 @router.get(
@@ -86,12 +152,14 @@ def get_requests(
 )
 def get_request(
     request_id: str,
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
     record = (
         db.query(CompletionRecord)
         .filter(
-            CompletionRecord.request_id == request_id
+            CompletionRecord.request_id == request_id,
+            CompletionRecord.user_id == current_user.id,
         )
         .first()
     )
@@ -110,13 +178,25 @@ def get_request(
     response_model=StatsResponse,
 )
 def get_stats(
+    start_date: str | None = None,
+    end_date: str | None = None,
+    provider: str | None = None,
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    total_requests = (
-        db.query(CompletionRecord).count()
-    )
+    def scoped(query):
+        return apply_analytics_filters(
+            query.filter(CompletionRecord.user_id == current_user.id),
+            start_date=start_date,
+            end_date=end_date,
+            provider=provider,
+        )
 
-    total_actual_cost = (
+    total_requests = scoped(
+        db.query(CompletionRecord)
+    ).count()
+
+    total_actual_cost = scoped(
         db.query(
             func.coalesce(
                 func.sum(
@@ -124,10 +204,10 @@ def get_stats(
                 ),
                 0.0,
             )
-        ).scalar()
-    )
+        )
+    ).scalar()
 
-    total_input_tokens = (
+    total_input_tokens = scoped(
         db.query(
             func.coalesce(
                 func.sum(
@@ -135,10 +215,10 @@ def get_stats(
                 ),
                 0,
             )
-        ).scalar()
-    )
+        )
+    ).scalar()
 
-    total_output_tokens = (
+    total_output_tokens = scoped(
         db.query(
             func.coalesce(
                 func.sum(
@@ -146,30 +226,41 @@ def get_stats(
                 ),
                 0,
             )
-        ).scalar()
-    )
+        )
+    ).scalar()
 
     total_baseline_cost = cost_service.calculate_benchmark_cost(
         input_tokens=int(total_input_tokens),
         output_tokens=int(total_output_tokens),
     )
 
+    # Only compare costs for records where actual_cost is known (not NULL).
+    # Using all tokens vs only known-cost actual would produce misleading savings.
+    total_known_baseline = scoped(
+        db.query(
+            func.coalesce(
+                func.sum(CompletionRecord.estimated_cost),
+                0.0,
+            )
+        ).filter(CompletionRecord.actual_cost.is_not(None))
+    ).scalar()
+
     money_saved = (
-        total_baseline_cost
+        float(total_known_baseline)
         - float(total_actual_cost)
     )
 
     savings_percentage = (
         (
             money_saved
-            / total_baseline_cost
+            / float(total_known_baseline)
         )
         * 100
-        if total_baseline_cost > 0
+        if float(total_known_baseline) > 0
         else 0.0
     )
 
-    average_latency = (
+    average_latency = scoped(
         db.query(
             func.coalesce(
                 func.avg(
@@ -177,10 +268,10 @@ def get_stats(
                 ),
                 0.0,
             )
-        ).scalar()
-    )
+        )
+    ).scalar()
 
-    average_quality = (
+    average_quality = scoped(
         db.query(
             func.avg(
                 CompletionRecord.quality_score
@@ -189,64 +280,69 @@ def get_stats(
         .filter(
             CompletionRecord.quality_score.is_not(None)
         )
-        .scalar()
-    )
+    ).scalar()
 
-    escalated_count = (
+    escalated_count = scoped(
         db.query(CompletionRecord)
         .filter(
             CompletionRecord.escalated.is_(True)
         )
-        .count()
-    )
+    ).count()
 
-    simple_requests = (
+    simple_requests = scoped(
         db.query(CompletionRecord)
         .filter(
             CompletionRecord.complexity == "simple"
         )
-        .count()
-    )
+    ).count()
 
-    moderate_requests = (
+    moderate_requests = scoped(
         db.query(CompletionRecord)
         .filter(
             CompletionRecord.complexity == "moderate"
         )
-        .count()
-    )
+    ).count()
 
-    complex_requests = (
+    complex_requests = scoped(
         db.query(CompletionRecord)
         .filter(
             CompletionRecord.complexity == "complex"
         )
-        .count()
-    )
+    ).count()
 
-    ollama_requests = (
+    ollama_requests = scoped(
         db.query(CompletionRecord)
         .filter(
             CompletionRecord.provider == "ollama"
         )
-        .count()
-    )
+    ).count()
 
-    gemini_requests = (
+    gemini_requests = scoped(
         db.query(CompletionRecord)
         .filter(
             CompletionRecord.provider == "gemini"
         )
-        .count()
-    )
+    ).count()
 
-    claude_requests = (
+    claude_requests = scoped(
         db.query(CompletionRecord)
         .filter(
             CompletionRecord.provider == "claude"
         )
-        .count()
-    )
+    ).count()
+
+    # Requests where actual_cost is NULL (provider pricing unverified, e.g. Cloudflare GLM)
+    unknown_cost_requests = scoped(
+        db.query(CompletionRecord)
+        .filter(CompletionRecord.actual_cost.is_(None))
+    ).count()
+
+    cloudflare_requests = scoped(
+        db.query(CompletionRecord)
+        .filter(
+            CompletionRecord.provider == "cloudflare"
+        )
+    ).count()
 
     escalation_rate = (
         (
@@ -257,6 +353,34 @@ def get_stats(
         if total_requests > 0
         else 0.0
     )
+
+    bleu_cnt = scoped(
+        db.query(CompletionRecord).filter(CompletionRecord.bleu_score.is_not(None))
+    ).count()
+    bleu_val = scoped(
+        db.query(func.avg(CompletionRecord.bleu_score)).filter(CompletionRecord.bleu_score.is_not(None))
+    ).scalar()
+
+    ppl_cnt = scoped(
+        db.query(CompletionRecord).filter(CompletionRecord.perplexity_score.is_not(None))
+    ).count()
+    ppl_val = scoped(
+        db.query(func.avg(CompletionRecord.perplexity_score)).filter(CompletionRecord.perplexity_score.is_not(None))
+    ).scalar()
+
+    halluc_cnt = scoped(
+        db.query(CompletionRecord).filter(CompletionRecord.hallucination_rate.is_not(None))
+    ).count()
+    halluc_val = scoped(
+        db.query(func.avg(CompletionRecord.hallucination_rate)).filter(CompletionRecord.hallucination_rate.is_not(None))
+    ).scalar()
+
+    rouge_cnt = scoped(
+        db.query(CompletionRecord).filter(CompletionRecord.rouge_score.is_not(None))
+    ).count()
+    rouge_val = scoped(
+        db.query(func.avg(CompletionRecord.rouge_score)).filter(CompletionRecord.rouge_score.is_not(None))
+    ).scalar()
 
     return {
         "total_requests": total_requests,
@@ -302,90 +426,143 @@ def get_stats(
         "ollama_requests": ollama_requests,
         "gemini_requests": gemini_requests,
         "claude_requests": claude_requests,
+        "cloudflare_requests": cloudflare_requests,
+        # Transparency fields: how many records have unverified (NULL) actual_cost
+        "unknown_cost_requests": unknown_cost_requests,
+        "has_unknown_costs": unknown_cost_requests > 0,
+        "average_bleu_score": (
+            round(float(bleu_val), 4)
+            if (bleu_cnt > 0 and bleu_val is not None)
+            else None
+        ),
+        "average_perplexity_score": (
+            round(float(ppl_val), 4)
+            if (ppl_cnt > 0 and ppl_val is not None)
+            else None
+        ),
+        "average_hallucination_rate": (
+            round(float(halluc_val), 4)
+            if (halluc_cnt > 0 and halluc_val is not None)
+            else None
+        ),
+        "average_rouge_score": (
+            round(float(rouge_val), 4)
+            if (rouge_cnt > 0 and rouge_val is not None)
+            else None
+        ),
     }
 
 
 @router.get("/analytics/cost")
 def get_cost_analytics(
+    start_date: str | None = None,
+    end_date: str | None = None,
+    provider: str | None = None,
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    rows = (
-        db.query(
-            CompletionRecord.provider,
-            func.count(
-                CompletionRecord.id
-            ).label("requests"),
-            func.coalesce(
-                func.sum(
-                    CompletionRecord.actual_cost
-                ),
-                0.0,
-            ).label("actual_cost"),
-            func.coalesce(
-                func.sum(
-                    CompletionRecord.input_tokens
-                ),
-                0,
-            ).label("input_tokens"),
-            func.coalesce(
-                func.sum(
-                    CompletionRecord.output_tokens
-                ),
-                0,
-            ).label("output_tokens"),
-        )
-        .group_by(
-            CompletionRecord.provider
-        )
-        .all()
-    )
+    query = db.query(
+        CompletionRecord.provider,
+        func.count(
+            CompletionRecord.id
+        ).label("requests"),
+        func.coalesce(
+            func.sum(
+                CompletionRecord.actual_cost
+            ),
+            0.0,
+        ).label("actual_cost"),
+        func.coalesce(
+            func.sum(
+                CompletionRecord.input_tokens
+            ),
+            0,
+        ).label("input_tokens"),
+        func.coalesce(
+            func.sum(
+                CompletionRecord.output_tokens
+            ),
+            0,
+        ).label("output_tokens"),
+    ).filter(CompletionRecord.user_id == current_user.id)
+    query = apply_analytics_filters(query, start_date=start_date, end_date=end_date, provider=provider)
+    rows = query.group_by(
+        CompletionRecord.provider
+    ).all()
 
     result = []
     for row in rows:
-        actual_cost = float(row.actual_cost)
+        # actual_cost may be NULL when provider has unknown pricing (e.g. Cloudflare GLM).
+        # coalesce() in the SQL gives 0.0 for NULL, so check raw value via model_service.
+        raw_actual_cost = row.actual_cost  # may be 0.0 from coalesce even if DB had NULL
+        from app.services.model_service import model_service as _ms
+        provider_models = _ms.get_all_models()
+        cost_unknown = any(
+            m.provider.lower() == row.provider.lower() and getattr(m, "cost_unknown", False)
+            for m in provider_models
+        )
         baseline_cost = cost_service.calculate_benchmark_cost(
             input_tokens=int(row.input_tokens),
             output_tokens=int(row.output_tokens),
         )
-        money_saved = baseline_cost - actual_cost
-        savings_percentage = (
-            (money_saved / baseline_cost) * 100
-            if baseline_cost > 0
-            else 0.0
-        )
-        result.append(
-            {
-                "provider": row.provider,
-                "requests": row.requests,
-                "actual_cost": round(actual_cost, 8),
-                "estimated_cost": round(baseline_cost, 8),
-                "baseline_cost": round(baseline_cost, 8),
-                "money_saved": round(money_saved, 8),
-                "savings_percentage": round(savings_percentage, 2),
-            }
-        )
+        if cost_unknown:
+            # Cannot compute meaningful savings against an unverified actual cost.
+            result.append(
+                {
+                    "provider": row.provider,
+                    "requests": row.requests,
+                    "actual_cost": None,
+                    "estimated_cost": round(baseline_cost, 8),
+                    "baseline_cost": round(baseline_cost, 8),
+                    "money_saved": None,
+                    "savings_percentage": None,
+                    "cost_unknown": True,
+                }
+            )
+        else:
+            actual_cost = float(raw_actual_cost)
+            money_saved = baseline_cost - actual_cost
+            savings_percentage = (
+                (money_saved / baseline_cost) * 100
+                if baseline_cost > 0
+                else 0.0
+            )
+            result.append(
+                {
+                    "provider": row.provider,
+                    "requests": row.requests,
+                    "actual_cost": round(actual_cost, 8),
+                    "estimated_cost": round(baseline_cost, 8),
+                    "baseline_cost": round(baseline_cost, 8),
+                    "money_saved": round(money_saved, 8),
+                    "savings_percentage": round(savings_percentage, 2),
+                    "cost_unknown": False,
+                }
+            )
 
     return result
 
 
 @router.get("/analytics/routing")
 def get_routing_analytics(
+    start_date: str | None = None,
+    end_date: str | None = None,
+    provider: str | None = None,
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    rows = (
-        db.query(
-            CompletionRecord.complexity,
-            CompletionRecord.provider,
-            func.count(
-                CompletionRecord.id
-            ).label("requests"),
-        )
-        .group_by(
-            CompletionRecord.complexity,
-            CompletionRecord.provider,
-        )
-        .all()
-    )
+    query = db.query(
+        CompletionRecord.complexity,
+        CompletionRecord.provider,
+        func.count(
+            CompletionRecord.id
+        ).label("requests"),
+    ).filter(CompletionRecord.user_id == current_user.id)
+    query = apply_analytics_filters(query, start_date=start_date, end_date=end_date, provider=provider)
+    rows = query.group_by(
+        CompletionRecord.complexity,
+        CompletionRecord.provider,
+    ).all()
 
     return [
         {
@@ -399,9 +576,13 @@ def get_routing_analytics(
 
 @router.get("/analytics/quality")
 def get_quality_analytics(
+    start_date: str | None = None,
+    end_date: str | None = None,
+    provider: str | None = None,
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    rows = (
+    query = (
         db.query(
             CompletionRecord.verification_status,
             CompletionRecord.verification_method,
@@ -413,14 +594,15 @@ def get_quality_analytics(
             ).label("average_quality"),
         )
         .filter(
-            CompletionRecord.quality_score.is_not(None)
+            CompletionRecord.user_id == current_user.id,
+            CompletionRecord.quality_score.is_not(None),
         )
-        .group_by(
-            CompletionRecord.verification_status,
-            CompletionRecord.verification_method,
-        )
-        .all()
     )
+    query = apply_analytics_filters(query, start_date=start_date, end_date=end_date, provider=provider)
+    rows = query.group_by(
+        CompletionRecord.verification_status,
+        CompletionRecord.verification_method,
+    ).all()
 
     return [
         {
@@ -442,19 +624,28 @@ def get_quality_analytics(
 
 @router.get("/analytics/escalation")
 def get_escalation_analytics(
+    start_date: str | None = None,
+    end_date: str | None = None,
+    provider: str | None = None,
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    total_requests = (
-        db.query(CompletionRecord).count()
-    )
+    base_query = db.query(CompletionRecord).filter(CompletionRecord.user_id == current_user.id)
+    total_requests = apply_analytics_filters(
+        base_query,
+        start_date=start_date,
+        end_date=end_date,
+        provider=provider,
+    ).count()
 
-    escalated_requests = (
-        db.query(CompletionRecord)
-        .filter(
+    escalated_requests = apply_analytics_filters(
+        base_query.filter(
             CompletionRecord.escalated.is_(True)
-        )
-        .count()
-    )
+        ),
+        start_date=start_date,
+        end_date=end_date,
+        provider=provider,
+    ).count()
 
     non_escalated_requests = (
         total_requests
@@ -530,9 +721,15 @@ def retrain_classifier():
 )
 def create_completion(
     request: CompletionRequest,
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
     request_id = str(uuid.uuid4())
+
+    # -------------------------------------------------
+    # User routing config
+    # -------------------------------------------------
+    routing_config = router_service.get_user_routing_config(db, current_user.id)
 
     # -------------------------------------------------
     # 1. Analyze prompt complexity
@@ -573,6 +770,7 @@ def create_completion(
         routing = router_service.get_routing_decision(
             complexity=complexity,
             confidence=confidence,
+            config=routing_config,
         )
     except NoEligibleProviderError as exc:
         raise HTTPException(
@@ -781,6 +979,9 @@ def create_completion(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
     )
+    # actual_cost is None when provider pricing is unverified (e.g. Cloudflare GLM).
+    # It is stored as NULL in the DB and must NOT be used in savings calculations.
+    cost_status = "unknown" if actual_cost is None else "verified"
 
     # -------------------------------------------------
     # 9. Initial quality verification
@@ -805,7 +1006,30 @@ def create_completion(
     initial_quality_score = quality_score
     final_quality_score = quality_score
     escalation_reason = None
-    routing_config = router_service.get_routing_config()
+
+    # -------------------------------------------------
+    # 9b. Compute NLP metrics
+    # -------------------------------------------------
+    # reference= None because Oracto is a routing proxy and has no
+    # ground-truth answers.  BLEU, ROUGE-L, and hallucination_rate are
+    # therefore stored as NULL ("Not Evaluated").  Perplexity is also
+    # NULL because none of the current providers expose token log-probs
+    # ("Not Supported").  inference_time_ms is the provider's own
+    # generation latency captured inside provider_service.
+
+    reference_clean = (
+        request.reference_answer.strip()
+        if (request.reference_answer and request.reference_answer.strip())
+        else None
+    )
+
+    nlp_metrics = metrics_service.compute_all(
+        prompt=request.prompt,
+        response=result["output"],
+        provider_result=result,
+        reference=reference_clean,
+        log_probs=None,   # providers do not expose token log-probs
+    )
 
     # -------------------------------------------------
     # 10. Quality-based escalation
@@ -813,12 +1037,13 @@ def create_completion(
 
     quality_escalated = False
 
-    if quality_score < routing_config.quality_threshold:
+    if routing_config.enable_escalation and quality_score < routing_config.quality_threshold:
 
         escalation_decision = (
             escalation_service.get_escalation_decision(
                 quality_score=quality_score,
                 current_model=final_model_config,
+                config=routing_config,
             )
         )
 
@@ -884,11 +1109,16 @@ def create_completion(
                             0,
                         )
                     )
-                    actual_cost += cost_service.calculate_cost(
+                    escalation_cost = cost_service.calculate_cost(
                         model=escalation_model,
                         input_tokens=escalation_input_tokens,
                         output_tokens=escalation_output_tokens,
                     )
+                    if escalation_cost is None:
+                        cost_status = "unknown"
+                    elif actual_cost is not None:
+                        actual_cost += escalation_cost
+                    # If actual_cost is already None, adding any cost leaves total unknown.
                     input_tokens += escalation_input_tokens
                     output_tokens += escalation_output_tokens
 
@@ -995,6 +1225,8 @@ def create_completion(
 
     # Baseline cost uses the configured frontier benchmark model; estimated_cost is its
     # legacy SQLite/API storage field.
+    # When actual_cost is None (unknown pricing), baseline_cost is still computed for
+    # reference but savings/comparisons are suppressed.
     baseline_cost = cost_service.calculate_benchmark_cost(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
@@ -1005,6 +1237,7 @@ def create_completion(
     # -------------------------------------------------
 
     record = CompletionRecord(
+        user_id=current_user.id,
         request_id=request_id,
         prompt=request.prompt,
         output=result["output"],
@@ -1017,7 +1250,7 @@ def create_completion(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         estimated_cost=baseline_cost,
-        actual_cost=actual_cost,
+        actual_cost=actual_cost,          # NULL when pricing is unknown
         latency_ms=latency_ms,
         quality_score=quality_score,
         verification_status=verification_status,
@@ -1035,6 +1268,10 @@ def create_completion(
         escalation_reason=escalation_reason,
         escalated=escalated,
         routing_reason=routing_reason,
+        bleu_score=nlp_metrics["bleu_score"],
+        perplexity_score=nlp_metrics["perplexity_score"],
+        hallucination_rate=nlp_metrics["hallucination_rate"],
+        rouge_score=nlp_metrics["rouge_score"],
     )
 
     db.add(record)
@@ -1042,7 +1279,23 @@ def create_completion(
     db.refresh(record)
 
     # -------------------------------------------------
-    # 13. Return final response
+    # 13. Optional NLP Evaluation (Playground & Reference Ground Truth)
+    # -------------------------------------------------
+
+    evaluation_detail = None
+    if request.enable_evaluation or reference_clean:
+        try:
+            evaluation_detail = nlp_evaluation_service.evaluate_single(
+                prompt=request.prompt,
+                response=result["output"],
+                reference=reference_clean,
+                enable_judge=True,
+            )
+        except Exception as exc:
+            logger.warning("Error evaluating completion: %s", exc)
+
+    # -------------------------------------------------
+    # 14. Return final response
     # -------------------------------------------------
 
     return {
@@ -1057,7 +1310,8 @@ def create_completion(
         "routing_reason": routing_reason,
         "estimated_cost": baseline_cost,
         "baseline_cost": baseline_cost,
-        "actual_cost": actual_cost,
+        "actual_cost": actual_cost,       # None when pricing is unknown
+        "cost_status": cost_status,       # "verified" | "unknown"
         "latency_ms": latency_ms,
         "quality_score": quality_score,
         "verification_status": verification_status,
@@ -1079,4 +1333,13 @@ def create_completion(
         },
         "escalated": escalated,
         "generation_settings": gen_settings,
+        "inference_time_ms": nlp_metrics["inference_time_ms"],
+        "bleu_score": nlp_metrics["bleu_score"],
+        "perplexity_score": nlp_metrics["perplexity_score"],
+        "perplexity_status": nlp_metrics.get("perplexity_status", "not_evaluated"),
+        "perplexity_model": nlp_metrics.get("perplexity_model", None),
+        "perplexity_evaluation_time_ms": nlp_metrics.get("perplexity_evaluation_time_ms", None),
+        "hallucination_rate": nlp_metrics["hallucination_rate"],
+        "rouge_score": nlp_metrics["rouge_score"],
+        "evaluation": evaluation_detail.model_dump() if evaluation_detail else None,
     }

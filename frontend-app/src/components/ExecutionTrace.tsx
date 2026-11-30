@@ -111,8 +111,10 @@ export function ExecutionTrace({ request }: ExecutionTraceProps) {
             <Coins className="h-3.5 w-3.5 text-slate-400" />
             <span>
               Cost:{" "}
-              <strong className="text-slate-800">
-                ${request.actual_cost.toFixed(6)}
+              <strong className={request.actual_cost != null ? "text-slate-800" : "text-slate-400 italic"}>
+                {request.actual_cost != null
+                  ? `$${request.actual_cost.toFixed(6)}`
+                  : "Unknown (pricing unverified)"}
               </strong>
             </span>
           </div>

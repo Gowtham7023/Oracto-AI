@@ -1,5 +1,9 @@
 models:
+  # =========================================================================
   # Tier 1 - Simple requests
+  # Primary: Ollama Cloud API
+  # Secondary: Groq API
+  # =========================================================================
   - provider: ollama
     model_id: llama3.2:3b
     quality_tier: 1
@@ -8,8 +12,25 @@ models:
     average_latency_ms: 0
     enabled: true
     is_benchmark: false
+    priority: 1
+    cost_unknown: false
 
+  - provider: groq
+    model_id: qwen/qwen3.8-27b
+    quality_tier: 1
+    input_cost_per_1k_tokens: 0.0001
+    output_cost_per_1k_tokens: 0.0002
+    average_latency_ms: 0
+    enabled: true
+    is_benchmark: false
+    priority: 2
+    cost_unknown: false
+
+  # =========================================================================
   # Tier 2 - Moderate requests
+  # Primary: Gemini API
+  # Secondary: OpenAI API
+  # =========================================================================
   - provider: gemini
     model_id: gemini-3.8-flash
     quality_tier: 2
@@ -18,8 +39,24 @@ models:
     average_latency_ms: 0
     enabled: true
     is_benchmark: false
+    priority: 1
 
-  # Tier 3 - Complex requests (Designated Frontier Benchmark)
+  - provider: openai
+    model_id: gpt-4o-mini
+    quality_tier: 2
+    input_cost_per_1k_tokens: 0.00015
+    output_cost_per_1k_tokens: 0.0006
+    average_latency_ms: 0
+    enabled: true
+    is_benchmark: false
+    priority: 2
+    cost_unknown: false
+
+  # =========================================================================
+  # Tier 3 - Complex requests
+  # Primary: Claude API (Designated Frontier Benchmark)
+  # Secondary: Cloudflare Workers AI (GLM-4.7-Flash)
+  # =========================================================================
   - provider: claude
     model_id: claude-sonnet-4-6
     quality_tier: 3
@@ -28,4 +65,17 @@ models:
     average_latency_ms: 0
     enabled: true
     is_benchmark: true
+    priority: 1  # Always attempted first among Tier 3 models
+
+  - provider: cloudflare
+    model_id: "@cf/zai-org/glm-4.7-flash"
+    quality_tier: 3
+    input_cost_per_1k_tokens: 0.0
+    output_cost_per_1k_tokens: 0.0
+    average_latency_ms: 0
+    enabled: true
+    is_benchmark: false
+    priority: 2  # Always attempted second among Tier 3 models
+    cost_unknown: true
+
 

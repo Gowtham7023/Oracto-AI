@@ -55,9 +55,11 @@ class EscalationService:
         self,
         quality_score: float,
         current_model: ModelConfig,
+        config=None,
     ) -> dict:
 
-        config = router_service.get_routing_config()
+        if config is None:
+            config = router_service.get_routing_config()
 
         should_escalate = self.should_escalate(
             quality_score=quality_score,

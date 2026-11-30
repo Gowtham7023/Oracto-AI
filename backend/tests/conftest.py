@@ -8,7 +8,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.api.routes import router
+from app.api.evaluation import router as evaluation_router
 from app.database.database import get_db
+from app.dependencies.auth import get_current_active_user, get_current_user
+from app.models.auth_models import User
 from app.models.database_models import Base
 from app.schemas.routing_config_schema import RoutingConfigUpdate
 from app.services.router_service import router_service
@@ -22,6 +25,16 @@ def test_engine():
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
+    with Session(engine) as s:
+        user = User(
+            id=1,
+            email="test@example.com",
+            hashed_password="some_hashed_password",
+            full_name="Default Test User",
+            is_active=True,
+        )
+        s.add(user)
+        s.commit()
     yield engine
     engine.dispose()
 
@@ -30,12 +43,23 @@ def test_engine():
 def app(test_engine):
     application = FastAPI()
     application.include_router(router, prefix="/api/v1")
+    application.include_router(evaluation_router, prefix="/api/v1")
 
     def override_get_db() -> Iterator[Session]:
         with Session(test_engine) as session:
             yield session
 
+    default_user = User(
+        id=1,
+        email="test@example.com",
+        hashed_password="some_hashed_password",
+        full_name="Default Test User",
+        is_active=True,
+    )
+
     application.dependency_overrides[get_db] = override_get_db
+    application.dependency_overrides[get_current_user] = lambda: default_user
+    application.dependency_overrides[get_current_active_user] = lambda: default_user
     return application
 
 

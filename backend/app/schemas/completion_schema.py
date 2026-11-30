@@ -1,5 +1,7 @@
 from pydantic import BaseModel, Field
 
+from app.schemas.evaluation_schema import NlpEvaluationDetail
+
 
 class QualityDimensions(BaseModel):
     correctness: float
@@ -51,6 +53,8 @@ class CompletionRequest(BaseModel):
     generation_mode: str = Field(default="automatic")
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, gt=0)
+    enable_evaluation: bool = Field(default=False, description="Enable comprehensive NLP and judge evaluation")
+    reference_answer: str | None = Field(default=None, description="Optional ground truth reference answer")
 
 
 class CompletionResponse(BaseModel):
@@ -68,7 +72,8 @@ class CompletionResponse(BaseModel):
 
     estimated_cost: float
     baseline_cost: float
-    actual_cost: float
+    actual_cost: float | None = None
+    cost_status: str = "verified"  # "verified" | "unknown"
     latency_ms: int
 
     quality_score: float | None = None
@@ -78,3 +83,13 @@ class CompletionResponse(BaseModel):
     routing: CompletionRoutingResponse
     escalated: bool = False
     generation_settings: GenerationSettingsResponse
+
+    inference_time_ms: int = 0
+    bleu_score: float | None = None
+    perplexity_score: float | None = None
+    perplexity_status: str | None = None
+    perplexity_model: str | None = None
+    perplexity_evaluation_time_ms: float | None = None
+    hallucination_rate: float | None = None
+    rouge_score: float | None = None
+    evaluation: NlpEvaluationDetail | None = None

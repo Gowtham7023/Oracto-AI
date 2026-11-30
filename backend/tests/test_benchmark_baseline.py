@@ -55,6 +55,10 @@ def test_2_gemini_moderate_request(client, monkeypatch):
 
 
 def test_3_claude_complex_request(client, monkeypatch):
+    """Complex requests now route to Claude first (Tier 3, priority 1 — always primary),
+    with Cloudflare GLM as the fallback.  Verify the actual cost uses Claude pricing
+    and the baseline cost also uses the Claude benchmark model (they are equal).
+    """
     install_completion_mocks(monkeypatch, "complex")
     install_fake_provider(
         monkeypatch,
@@ -70,11 +74,16 @@ def test_3_claude_complex_request(client, monkeypatch):
     body = response.json()
     actual_cost = body["actual_cost"]
     baseline_cost = body["baseline_cost"]
-    money_saved = baseline_cost - actual_cost
-    savings_pct = (money_saved / baseline_cost) * 100 if baseline_cost > 0 else 0.0
 
-    assert pytest.approx(actual_cost, rel=1e-5) == baseline_cost
-    assert pytest.approx(savings_pct, abs=1e-3) == 0.0
+    # Claude rates: (20/1000 * 0.003) + (10/1000 * 0.015) = 0.00006 + 0.00015 = 0.00021
+    expected_claude_cost = (20 / 1000 * 0.003) + (10 / 1000 * 0.015)
+
+    assert pytest.approx(actual_cost, rel=1e-4) == expected_claude_cost
+    assert pytest.approx(baseline_cost, rel=1e-4) == expected_claude_cost
+    assert body["provider"] == "claude"
+    assert body["model"] == "claude-sonnet-4-6"
+    # Claude IS the benchmark model, so actual_cost == baseline_cost (zero savings)
+    assert actual_cost == baseline_cost
 
 
 def test_4_ollama_to_gemini_fallback(client, monkeypatch):
@@ -83,7 +92,7 @@ def test_4_ollama_to_gemini_fallback(client, monkeypatch):
         monkeypatch,
         [
             RuntimeError("Ollama connection failed"),
-            fake_result("gemini", "gemini-3.8-flash"),
+            fake_result("groq", "qwen/qwen3.8-27b"),
         ],
     )
 
@@ -98,10 +107,11 @@ def test_4_ollama_to_gemini_fallback(client, monkeypatch):
     baseline_cost = body["baseline_cost"]
     savings = baseline_cost - actual_cost
 
-    expected_gemini_cost = 0.0000525
+    # Groq qwen3.8-27b rates: (20/1000 * 0.0001) + (10/1000 * 0.0002) = 0.000002 + 0.000002 = 0.000004
+    expected_groq_cost = 0.000004
     expected_claude_benchmark_cost = 0.00021
 
-    assert actual_cost == expected_gemini_cost
+    assert actual_cost == expected_groq_cost
     assert baseline_cost == expected_claude_benchmark_cost
     assert savings > 0.0
 

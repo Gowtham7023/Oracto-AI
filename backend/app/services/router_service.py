@@ -61,16 +61,102 @@ class RouterService:
         self._routing_config = updated_config
         return self._routing_config
 
-    def get_minimum_tier(self, complexity: str) -> int:
-        config = self._routing_config
-        return {
-            "simple": config.simple_min_tier,
-            "moderate": config.moderate_min_tier,
-            "complex": config.complex_min_tier,
-        }.get(complexity.lower(), config.simple_min_tier)
+    def get_user_routing_config(
+        self,
+        db=None,
+        user_id: int | None = None,
+    ) -> RoutingConfig:
+        if db is not None and user_id is not None:
+            from app.models.database_models import UserRoutingConfig
 
-    def select_model(self, complexity: str) -> ModelConfig:
-        required_tier = self.get_minimum_tier(complexity)
+            row = (
+                db.query(UserRoutingConfig)
+                .filter(UserRoutingConfig.user_id == user_id)
+                .first()
+            )
+            if row:
+                return RoutingConfig(
+                    simple_min_tier=row.simple_min_tier,
+                    moderate_min_tier=row.moderate_min_tier,
+                    complex_min_tier=row.complex_min_tier,
+                    quality_threshold=row.quality_threshold,
+                    enable_escalation=row.enable_escalation,
+                )
+        return self._routing_config
+
+    def update_user_routing_config(
+        self,
+        updates: RoutingConfigUpdate,
+        db=None,
+        user_id: int | None = None,
+    ) -> RoutingConfig:
+        if db is not None and user_id is not None:
+            from app.models.database_models import UserRoutingConfig
+
+            row = (
+                db.query(UserRoutingConfig)
+                .filter(UserRoutingConfig.user_id == user_id)
+                .first()
+            )
+            current_vals = (
+                {
+                    "simple_min_tier": row.simple_min_tier,
+                    "moderate_min_tier": row.moderate_min_tier,
+                    "complex_min_tier": row.complex_min_tier,
+                    "quality_threshold": row.quality_threshold,
+                    "enable_escalation": row.enable_escalation,
+                }
+                if row
+                else self._routing_config.model_dump()
+            )
+            merged = {**current_vals, **updates.model_dump(exclude_unset=True)}
+            try:
+                validated = RoutingConfig.model_validate(merged)
+            except ValidationError as exc:
+                raise ValueError(
+                    f"Invalid routing configuration: {exc}"
+                ) from exc
+
+            if row:
+                row.simple_min_tier = validated.simple_min_tier
+                row.moderate_min_tier = validated.moderate_min_tier
+                row.complex_min_tier = validated.complex_min_tier
+                row.quality_threshold = validated.quality_threshold
+                row.enable_escalation = validated.enable_escalation
+            else:
+                row = UserRoutingConfig(
+                    user_id=user_id,
+                    simple_min_tier=validated.simple_min_tier,
+                    moderate_min_tier=validated.moderate_min_tier,
+                    complex_min_tier=validated.complex_min_tier,
+                    quality_threshold=validated.quality_threshold,
+                    enable_escalation=validated.enable_escalation,
+                )
+                db.add(row)
+            db.commit()
+            db.refresh(row)
+            return validated
+
+        return self.update_routing_config(updates)
+
+    def get_minimum_tier(
+        self,
+        complexity: str,
+        config: RoutingConfig | None = None,
+    ) -> int:
+        cfg = config or self._routing_config
+        return {
+            "simple": cfg.simple_min_tier,
+            "moderate": cfg.moderate_min_tier,
+            "complex": cfg.complex_min_tier,
+        }.get(complexity.lower(), cfg.simple_min_tier)
+
+    def select_model(
+        self,
+        complexity: str,
+        config: RoutingConfig | None = None,
+    ) -> ModelConfig:
+        required_tier = self.get_minimum_tier(complexity, config=config)
 
         eligible_models = [
             model
@@ -87,6 +173,7 @@ class RouterService:
             eligible_models,
             key=lambda model: (
                 model.quality_tier,
+                model.priority,
                 model.input_cost_per_1k_tokens
                 + model.output_cost_per_1k_tokens,
                 model.average_latency_ms,
@@ -99,9 +186,10 @@ class RouterService:
         self,
         complexity: str,
         failed_provider: str,
+        config: RoutingConfig | None = None,
     ) -> list[ModelConfig]:
 
-        required_tier = self.get_minimum_tier(complexity)
+        required_tier = self.get_minimum_tier(complexity, config=config)
 
         models = [
             model
@@ -115,6 +203,7 @@ class RouterService:
         models.sort(
             key=lambda model: (
                 model.quality_tier,
+                model.priority,
                 model.input_cost_per_1k_tokens
                 + model.output_cost_per_1k_tokens,
                 model.average_latency_ms,
@@ -127,8 +216,10 @@ class RouterService:
         self,
         complexity: str,
         confidence: float,
+        config: RoutingConfig | None = None,
     ) -> dict:
-        required_tier = self.get_minimum_tier(complexity)
+        routing_cfg = config or self._routing_config
+        required_tier = self.get_minimum_tier(complexity, config=routing_cfg)
         tier_eligible_models = [
             model
             for model in model_service.get_enabled_models()
@@ -187,6 +278,7 @@ class RouterService:
             available_models,
             key=lambda model: (
                 model.quality_tier,
+                model.priority,
                 model.input_cost_per_1k_tokens
                 + model.output_cost_per_1k_tokens,
                 model.average_latency_ms,

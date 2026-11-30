@@ -17,6 +17,9 @@ import {
   Coins,
   Check,
   Info,
+  Calendar,
+  Filter,
+  RotateCcw,
 } from "lucide-react";
 import {
   BarChart,
@@ -46,6 +49,7 @@ import type {
 import { MetricCard } from "../components/MetricCard";
 import { LoadingState } from "../components/LoadingState";
 import { ErrorState } from "../components/ErrorState";
+import { EmptyState } from "../components/EmptyState";
 
 type TabId = "cost" | "routing" | "quality" | "escalation" | "classifier";
 
@@ -60,12 +64,33 @@ function getProviderColor(p: string): string {
   return PROVIDER_COLORS[p?.toLowerCase()] ?? "#4F46E5";
 }
 
-function formatCost(amount: number): string {
-  if (amount == null || isNaN(amount)) return "$0.00";
+function formatCost(amount: number | null | undefined): string {
+  if (amount == null || isNaN(amount as number)) return "—";
   const sign = amount < 0 ? "-" : "";
   const abs = Math.abs(amount);
   if (abs < 0.0001 && abs > 0) return `${sign}$${abs.toFixed(6)}`;
   return `${sign}$${abs.toFixed(4)}`;
+}
+
+function getPresetDates(preset: string): { start: string; end: string } {
+  const now = new Date();
+  const format = (d: Date) => d.toISOString().split("T")[0];
+  const end = format(now);
+
+  if (preset === "today") {
+    return { start: end, end };
+  }
+  if (preset === "7d") {
+    const s = new Date(now);
+    s.setDate(s.getDate() - 7);
+    return { start: format(s), end };
+  }
+  if (preset === "30d") {
+    const s = new Date(now);
+    s.setDate(s.getDate() - 30);
+    return { start: format(s), end };
+  }
+  return { start: "", end: "" };
 }
 
 export function Analytics() {
@@ -91,8 +116,32 @@ export function Analytics() {
     text: string;
   } | null>(null);
 
-  const fetchAllAnalytics = async () => {
+  // Filter Draft State (controlled inputs)
+  const [datePreset, setDatePreset] = useState<string>("all");
+  const [startDate, setStartDate] = useState<string>("");
+  const [endDate, setEndDate] = useState<string>("");
+  const [providerFilter, setProviderFilter] = useState<string>("all");
+
+  // Applied Filter State (what's currently active in the API queries)
+  const [appliedFilters, setAppliedFilters] = useState<{
+    datePreset: string;
+    startDate: string;
+    endDate: string;
+    provider: string;
+  }>({
+    datePreset: "all",
+    startDate: "",
+    endDate: "",
+    provider: "all",
+  });
+
+  const fetchAllAnalytics = async (filters = appliedFilters) => {
     try {
+      const params: Record<string, string> = {};
+      if (filters.startDate) params.start_date = filters.startDate;
+      if (filters.endDate) params.end_date = filters.endDate;
+      if (filters.provider && filters.provider !== "all") params.provider = filters.provider;
+
       const [
         statsRes,
         costRes,
@@ -103,14 +152,14 @@ export function Analytics() {
         classifierReportRes,
         requestsRes,
       ] = await Promise.all([
-        api.get<StatsResponse>("/stats"),
-        api.get<CostAnalyticsEntry[]>("/analytics/cost"),
-        api.get<RoutingAnalyticsEntry[]>("/analytics/routing"),
-        api.get<QualityAnalyticsEntry[]>("/analytics/quality"),
-        api.get<EscalationAnalytics>("/analytics/escalation"),
+        api.get<StatsResponse>("/stats", { params }),
+        api.get<CostAnalyticsEntry[]>("/analytics/cost", { params }),
+        api.get<RoutingAnalyticsEntry[]>("/analytics/routing", { params }),
+        api.get<QualityAnalyticsEntry[]>("/analytics/quality", { params }),
+        api.get<EscalationAnalytics>("/analytics/escalation", { params }),
         api.get<ClassifierStatus>("/classifier/status"),
         api.get<ClassificationReport>("/classifier/report"),
-        api.get<RequestRecord[]>("/requests"),
+        api.get<RequestRecord[]>("/requests", { params }),
       ]);
 
       setError("");
@@ -128,6 +177,34 @@ export function Analytics() {
       setLoading(false);
       setRefreshing(false);
     }
+  };
+
+  const handleApplyFilters = () => {
+    const newApplied = {
+      datePreset,
+      startDate,
+      endDate,
+      provider: providerFilter,
+    };
+    setAppliedFilters(newApplied);
+    setLoading(true);
+    void fetchAllAnalytics(newApplied);
+  };
+
+  const handleResetFilters = () => {
+    setDatePreset("all");
+    setStartDate("");
+    setEndDate("");
+    setProviderFilter("all");
+    const defaultApplied = {
+      datePreset: "all",
+      startDate: "",
+      endDate: "",
+      provider: "all",
+    };
+    setAppliedFilters(defaultApplied);
+    setLoading(true);
+    void fetchAllAnalytics(defaultApplied);
   };
 
   const handleRefresh = () => {
@@ -175,14 +252,18 @@ export function Analytics() {
 
   // Cost by Model aggregation from actual requests
   const costByModelData = useMemo(() => {
-    const map = new Map<string, { model: string; actualCost: number; requests: number }>();
+    const map = new Map<string, { model: string; actualCost: number; requests: number; hasUnknownCost: boolean }>();
     requests.forEach((req) => {
       const m = req.model || "unknown";
       if (!map.has(m)) {
-        map.set(m, { model: m, actualCost: 0, requests: 0 });
+        map.set(m, { model: m, actualCost: 0, requests: 0, hasUnknownCost: false });
       }
       const entry = map.get(m)!;
-      entry.actualCost += req.actual_cost || 0;
+      if (req.actual_cost != null) {
+        entry.actualCost += req.actual_cost;
+      } else {
+        entry.hasUnknownCost = true;
+      }
       entry.requests++;
     });
     return Array.from(map.values()).sort((a, b) => b.actualCost - a.actualCost);
@@ -203,18 +284,152 @@ export function Analytics() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={handleRefresh}
-          disabled={loading || refreshing}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-2xs hover:bg-slate-50 hover:text-slate-900 transition disabled:opacity-50 cursor-pointer"
-        >
-          <RefreshCw
-            className={`h-4 w-4 ${refreshing ? "animate-spin text-indigo-600" : ""}`}
-          />
-          Refresh
-        </button>
+      {/* Analytics Filter Bar */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Date Range Preset */}
+            <div className="flex items-center gap-1.5 text-xs text-slate-500">
+              <label htmlFor="filter-date-preset" className="font-medium text-slate-700 flex items-center gap-1">
+                <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                Date Range:
+              </label>
+              <select
+                id="filter-date-preset"
+                value={datePreset}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDatePreset(val);
+                  if (val !== "custom") {
+                    const { start, end } = getPresetDates(val);
+                    setStartDate(start);
+                    setEndDate(end);
+                  }
+                }}
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="all">All Time</option>
+                <option value="today">Today</option>
+                <option value="7d">Last 7 Days</option>
+                <option value="30d">Last 30 Days</option>
+                <option value="custom">Custom Range</option>
+              </select>
+            </div>
+
+            {/* Custom Date Inputs */}
+            {(datePreset === "custom" || startDate || endDate) && (
+              <div className="flex items-center gap-2 text-xs">
+                <input
+                  type="date"
+                  aria-label="Start date"
+                  value={startDate}
+                  onChange={(e) => {
+                    setStartDate(e.target.value);
+                    setDatePreset("custom");
+                  }}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none"
+                />
+                <span className="text-slate-400">to</span>
+                <input
+                  type="date"
+                  aria-label="End date"
+                  value={endDate}
+                  onChange={(e) => {
+                    setEndDate(e.target.value);
+                    setDatePreset("custom");
+                  }}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+            )}
+
+            {/* Provider Filter */}
+            <div className="flex items-center gap-1.5 text-xs text-slate-500">
+              <label htmlFor="filter-analytics-provider" className="font-medium text-slate-700 flex items-center gap-1">
+                <Filter className="h-3.5 w-3.5 text-slate-400" />
+                Provider:
+              </label>
+              <select
+                id="filter-analytics-provider"
+                value={providerFilter}
+                onChange={(e) => setProviderFilter(e.target.value)}
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 capitalize focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="all">All Providers</option>
+                <option value="ollama">Ollama</option>
+                <option value="gemini">Gemini</option>
+                <option value="claude">Claude</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Action Buttons: Apply, Reset, Refresh */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleApplyFilters}
+              disabled={loading || refreshing}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-indigo-700 transition disabled:opacity-50 cursor-pointer"
+            >
+              <Check className="h-3.5 w-3.5" />
+              Apply Filters
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              disabled={loading || refreshing}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50 hover:text-slate-900 transition disabled:opacity-50 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-slate-400" />
+              Reset
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={loading || refreshing}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50 hover:text-slate-900 transition disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${refreshing ? "animate-spin text-indigo-600" : ""}`}
+              />
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {/* Filter Summary Badge (if active filters) */}
+        {(appliedFilters.datePreset !== "all" ||
+          appliedFilters.startDate ||
+          appliedFilters.endDate ||
+          appliedFilters.provider !== "all") && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100 text-xs">
+            <span className="text-slate-500 font-medium">Active Filters:</span>
+            {appliedFilters.provider !== "all" && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-medium text-indigo-700 capitalize">
+                Provider: {appliedFilters.provider}
+              </span>
+            )}
+            {appliedFilters.startDate && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                From: {appliedFilters.startDate}
+              </span>
+            )}
+            {appliedFilters.endDate && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                To: {appliedFilters.endDate}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="text-[11px] text-indigo-600 hover:text-indigo-800 font-medium underline ml-1 cursor-pointer"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Tabs navigation */}
@@ -250,8 +465,18 @@ export function Analytics() {
 
       {!loading && !error && (
         <div className="space-y-6">
-          {/* TAB 1: COST */}
-          {activeTab === "cost" && (
+          {stats?.total_requests === 0 && activeTab !== "classifier" ? (
+            <EmptyState
+              icon={Filter}
+              title="No analytics records match the selected filters"
+              description="No requests match your current date range and provider selection. Try broadening your date range or selecting All Providers."
+              actionText="Reset Filters"
+              onAction={handleResetFilters}
+            />
+          ) : (
+            <>
+              {/* TAB 1: COST */}
+              {activeTab === "cost" && (
             <div className="space-y-6">
               {/* Cost Summary Cards */}
               <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -301,7 +526,7 @@ export function Analytics() {
                   <p className="text-xs text-slate-500 mt-0.5">
                     Compare cost incurred against frontier model benchmark.
                   </p>
-                  {costData.some((c) => c.money_saved < 0) && (
+                  {costData.some((c) => (c.money_saved ?? 0) < 0) && (
                     <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">
                       <Info className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-amber-500" />
                       <p className="text-[11px] text-amber-700">
@@ -336,7 +561,7 @@ export function Analytics() {
                             boxShadow: "0 4px 12px rgba(0,0,0,0.05)",
                             fontSize: "12px",
                           }}
-                          formatter={(v) => [`$${Number(v).toFixed(6)}`]}
+                          formatter={(v) => [v != null ? `$${Number(v).toFixed(6)}` : "—"]}
                         />
                         <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "8px" }} />
                         <Bar
@@ -368,11 +593,13 @@ export function Analytics() {
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
                         <Pie
-                          data={costData.map((c) => ({
-                            name: c.provider,
-                            value: c.actual_cost,
-                            color: getProviderColor(c.provider),
-                          }))}
+                          data={costData
+                            .filter((c) => c.actual_cost != null)
+                            .map((c) => ({
+                              name: c.provider,
+                              value: c.actual_cost,
+                              color: getProviderColor(c.provider),
+                            }))}
                           cx="50%"
                           cy="50%"
                           innerRadius={50}
@@ -380,9 +607,11 @@ export function Analytics() {
                           paddingAngle={4}
                           dataKey="value"
                         >
-                          {costData.map((c) => (
-                            <Cell key={c.provider} fill={getProviderColor(c.provider)} />
-                          ))}
+                          {costData
+                            .filter((c) => c.actual_cost != null)
+                            .map((c) => (
+                              <Cell key={c.provider} fill={getProviderColor(c.provider)} />
+                            ))}
                         </Pie>
                         <Tooltip
                           contentStyle={{
@@ -392,7 +621,7 @@ export function Analytics() {
                             boxShadow: "0 4px 12px rgba(0,0,0,0.05)",
                             fontSize: "12px",
                           }}
-                          formatter={(v) => [`$${Number(v).toFixed(6)}`, "Cost"]}
+                          formatter={(v) => [v != null ? `$${Number(v).toFixed(6)}` : "—", "Cost"]}
                         />
                         <Legend
                           formatter={(val: string) => (
@@ -431,10 +660,14 @@ export function Analytics() {
                             </td>
                             <td className="py-2.5 px-3">{item.requests}</td>
                             <td className="py-2.5 px-3 font-mono text-slate-900">
-                              ${item.actualCost.toFixed(6)}
+                              {item.hasUnknownCost && item.actualCost === 0
+                                ? "—"
+                                : `$${item.actualCost.toFixed(6)}`}
                             </td>
                             <td className="py-2.5 px-3 font-mono text-slate-500">
-                              ${(item.actualCost / item.requests).toFixed(6)}
+                              {item.hasUnknownCost && item.actualCost === 0
+                                ? "—"
+                                : `$${(item.actualCost / item.requests).toFixed(6)}`}
                             </td>
                           </tr>
                         ))}
@@ -778,6 +1011,8 @@ export function Analytics() {
                 )}
               </div>
             </div>
+          )}
+          </>
           )}
 
           {/* TAB 5: CLASSIFIER */}

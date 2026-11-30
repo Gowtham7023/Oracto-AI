@@ -44,6 +44,8 @@ const PROVIDER_COLORS: Record<string, string> = {
   gemini: "#7C3AED",
   claude: "#EA580C",
   openai: "#16A34A",
+  groq: "#F97316",
+  cloudflare: "#0284C7",
 };
 
 function getProviderColor(p: string): string {

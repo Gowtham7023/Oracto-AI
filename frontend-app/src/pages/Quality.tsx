@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import {
   ShieldCheck,
   CheckCircle2,
@@ -7,6 +7,12 @@ import {
   RefreshCw,
   Cpu,
   Sparkles,
+  Clock,
+  BarChart2,
+  Activity,
+  TrendingUp,
+  Play,
+  Loader2,
 } from "lucide-react";
 import {
   Tooltip,
@@ -21,8 +27,10 @@ import type {
   QualityAnalyticsEntry,
   EscalationAnalytics,
   RequestRecord,
+  BenchmarkRunResponse,
 } from "../types/api";
 import { MetricCard } from "../components/MetricCard";
+import { NlpMetricCard } from "../components/NlpMetricCard";
 import { LoadingState } from "../components/LoadingState";
 import { ErrorState } from "../components/ErrorState";
 
@@ -34,6 +42,11 @@ export function Quality() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+
+  // ── Benchmark state ────────────────────────────────────────────────────────
+  const [benchmark, setBenchmark] = useState<BenchmarkRunResponse | null>(null);
+  const [benchmarkRunning, setBenchmarkRunning] = useState(false);
+  const [benchmarkError, setBenchmarkError] = useState("");
 
   const fetchData = async () => {
     try {
@@ -54,6 +67,29 @@ export function Quality() {
     }
   };
 
+  // Load the most recent benchmark run on page mount (non-blocking)
+  const fetchLatestBenchmark = useCallback(async () => {
+    try {
+      const res = await api.get<BenchmarkRunResponse>("/benchmark/latest");
+      setBenchmark(res.data);
+    } catch {
+      // 404 means no runs yet — that's fine, show the prompt to run
+    }
+  }, []);
+
+  const runBenchmark = async () => {
+    setBenchmarkRunning(true);
+    setBenchmarkError("");
+    try {
+      const res = await api.post<BenchmarkRunResponse>("/benchmark/run");
+      setBenchmark(res.data);
+    } catch (err: unknown) {
+      setBenchmarkError(getApiErrorMessage(err, "Benchmark failed. Check provider availability."));
+    } finally {
+      setBenchmarkRunning(false);
+    }
+  };
+
   const handleRefresh = () => {
     setRefreshing(true);
     void fetchData();
@@ -66,8 +102,9 @@ export function Quality() {
   };
 
   useEffect(() => {
-    queueMicrotask(() => void fetchData());
-  }, []);
+    void fetchData();
+    void fetchLatestBenchmark();
+  }, [fetchLatestBenchmark]);
 
   // Compute top metrics from real backend analytics
   const metrics = useMemo(() => {
@@ -225,6 +262,212 @@ export function Quality() {
               }}
               subtitle="Re-routed to higher tier"
             />
+          </div>
+
+          {/* NLP Metrics Overview — Benchmark */}
+          <div className="space-y-3">
+            {/* ── Section header ── */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  NLP Metrics Overview
+                </h2>
+                <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[10px] font-medium text-indigo-600">
+                  Benchmark · {benchmark ? `${benchmark.completed_items}/${benchmark.total_items} samples` : "No run yet"}
+                </span>
+                {benchmark && (
+                  <span className="text-[10px] text-slate-400">
+                    {benchmark.provider} / {benchmark.model} ·{" "}
+                    {new Date(benchmark.completed_at).toLocaleString()}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {benchmark && (
+                  <button
+                    type="button"
+                    onClick={() => void fetchLatestBenchmark()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 shadow-xs hover:bg-slate-50 transition"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Refresh
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void runBenchmark()}
+                  disabled={benchmarkRunning}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 transition disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {benchmarkRunning ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Running…
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5" />
+                      Run NLP Benchmark
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* ── Errors ── */}
+            {benchmarkError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+                {benchmarkError}
+              </div>
+            )}
+            {benchmark?.error && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+                <strong>Last run warning:</strong> {benchmark.error}
+              </div>
+            )}
+            {benchmarkRunning && (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs text-indigo-700 flex items-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin flex-shrink-0" />
+                Sending 10 prompts and computing BLEU, ROUGE-L, Hallucination… this takes 30–120 s.
+              </div>
+            )}
+
+            {/* ── 5-card grid ── */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+              <NlpMetricCard
+                label="Avg Inference Time"
+                value={benchmark?.avg_inference_ms != null ? `${benchmark.avg_inference_ms.toFixed(0)} ms` : "—"}
+                icon={Clock}
+                status={benchmark?.avg_inference_ms != null ? "evaluated" : "not_evaluated"}
+                badge={benchmark?.avg_inference_ms != null
+                  ? { text: `${benchmark.completed_items} samples`, variant: "info" }
+                  : { text: "Run benchmark", variant: "neutral" }}
+                subtitle="Provider generation time · perf_counter"
+              />
+              <NlpMetricCard
+                label="Avg BLEU Score"
+                value={benchmark?.avg_bleu != null ? benchmark.avg_bleu.toFixed(4) : "—"}
+                icon={BarChart2}
+                status={benchmark?.avg_bleu != null ? "evaluated" : "not_evaluated"}
+                badge={benchmark?.avg_bleu != null
+                  ? { text: benchmark.avg_bleu >= 0.4 ? "Good" : "Low", variant: benchmark.avg_bleu >= 0.4 ? "positive" : "warning" }
+                  : { text: "Run benchmark", variant: "neutral" }}
+                subtitle="BLEU-2 · Papineni 2002 · vs reference"
+              />
+              <NlpMetricCard
+                label="Avg Perplexity"
+                value={
+                  benchmark?.perplexity_score != null
+                    ? benchmark.perplexity_score.toFixed(2)
+                    : benchmark?.perplexity_status === "error"
+                    ? "Evaluation Failed"
+                    : "Not Evaluated"
+                }
+                icon={Activity}
+                status={
+                  benchmark?.perplexity_score != null
+                    ? "evaluated"
+                    : benchmark?.perplexity_status === "error"
+                    ? "failed"
+                    : "not_evaluated"
+                }
+                badge={
+                  benchmark?.perplexity_score != null
+                    ? {
+                        text: `${
+                          benchmark.per_item_results?.filter((r) => r.perplexity != null).length ||
+                          benchmark.completed_items
+                        } samples`,
+                        variant: "info",
+                      }
+                    : benchmark?.perplexity_status === "error"
+                    ? { text: "Scorer Error", variant: "negative" }
+                    : { text: "DistilGPT-2", variant: "neutral" }
+                }
+                subtitle="Scoring model: DistilGPT-2 · local causal LM"
+                tooltip="Perplexity is calculated using a separate local language model. Lower values indicate more predictable text under this scoring model."
+                bottomMessage={
+                  benchmark?.perplexity_score != null
+                    ? undefined
+                    : benchmark?.perplexity_status === "error"
+                    ? "Local DistilGPT-2 scorer failed during evaluation"
+                    : "Run benchmark to evaluate with DistilGPT-2"
+                }
+              />
+              <NlpMetricCard
+                label="Hallucination Rate"
+                value={benchmark?.avg_hallucination != null ? benchmark.avg_hallucination.toFixed(4) : "—"}
+                icon={AlertTriangle}
+                status={benchmark?.avg_hallucination != null ? "evaluated" : "not_evaluated"}
+                badge={benchmark?.avg_hallucination != null
+                  ? { text: benchmark.avg_hallucination <= 0.2 ? "Low" : "High", variant: benchmark.avg_hallucination <= 0.2 ? "positive" : "negative" }
+                  : { text: "Run benchmark", variant: "neutral" }}
+                subtitle="Unsupported sentences ÷ total · vs reference"
+              />
+              <NlpMetricCard
+                label="Avg ROUGE-L"
+                value={benchmark?.avg_rouge_l != null ? benchmark.avg_rouge_l.toFixed(4) : "—"}
+                icon={TrendingUp}
+                status={benchmark?.avg_rouge_l != null ? "evaluated" : "not_evaluated"}
+                badge={benchmark?.avg_rouge_l != null
+                  ? { text: benchmark.avg_rouge_l >= 0.4 ? "Good" : "Low", variant: benchmark.avg_rouge_l >= 0.4 ? "positive" : "warning" }
+                  : { text: "Run benchmark", variant: "neutral" }}
+                subtitle="LCS F1 · Lin 2004 · vs reference"
+              />
+            </div>
+
+            {/* ── Per-item detail table ── */}
+            {benchmark && benchmark.per_item_results.length > 0 && (
+              <details className="group">
+                <summary className="cursor-pointer text-[11px] font-medium text-indigo-600 hover:text-indigo-800 select-none mt-1 list-none flex items-center gap-1">
+                  <span className="group-open:hidden">▶ Show per-item results ({benchmark.per_item_results.length})</span>
+                  <span className="hidden group-open:inline">▼ Hide per-item results</span>
+                </summary>
+                <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase tracking-wider">
+                      <tr>
+                        <th className="px-3 py-2.5">#</th>
+                        <th className="px-3 py-2.5">Category</th>
+                        <th className="px-3 py-2.5 max-w-[200px]">Prompt</th>
+                        <th className="px-3 py-2.5 text-right">Inf ms</th>
+                        <th className="px-3 py-2.5 text-right">BLEU</th>
+                        <th className="px-3 py-2.5 text-right">ROUGE-L</th>
+                        <th className="px-3 py-2.5 text-right">Halluc.</th>
+                        <th className="px-3 py-2.5 text-right">Perplexity</th>
+                        <th className="px-3 py-2.5">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                      {benchmark.per_item_results.map((item) => (
+                        <tr key={item.id} className="hover:bg-slate-50/60 transition">
+                          <td className="px-3 py-2 font-mono text-slate-400">{item.id}</td>
+                          <td className="px-3 py-2">
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              item.category === "simple" ? "bg-emerald-50 text-emerald-700"
+                              : item.category === "moderate" ? "bg-amber-50 text-amber-700"
+                              : "bg-purple-50 text-purple-700"
+                            }`}>{item.category}</span>
+                          </td>
+                          <td className="px-3 py-2 max-w-[200px] truncate text-slate-600">{item.prompt}</td>
+                          <td className="px-3 py-2 text-right font-mono">{item.inference_ms != null ? item.inference_ms : "—"}</td>
+                          <td className="px-3 py-2 text-right font-mono">{item.bleu != null ? item.bleu.toFixed(3) : "—"}</td>
+                          <td className="px-3 py-2 text-right font-mono">{item.rouge_l != null ? item.rouge_l.toFixed(3) : "—"}</td>
+                          <td className="px-3 py-2 text-right font-mono">{item.hallucination_rate != null ? item.hallucination_rate.toFixed(3) : "—"}</td>
+                          <td className="px-3 py-2 text-right font-mono">{item.perplexity != null ? item.perplexity.toFixed(2) : "—"}</td>
+                          <td className="px-3 py-2">
+                            {item.error
+                              ? <span className="text-rose-600 font-medium">Failed</span>
+                              : <span className="text-emerald-600 font-medium">OK</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            )}
           </div>
 
           {/* Visualizations: Quality Distribution & Verification Methods */}

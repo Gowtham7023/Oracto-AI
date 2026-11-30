@@ -6,6 +6,9 @@ import {
   RefreshCw,
   Cpu,
   Clock,
+  Zap,
+  Cloud,
+  Bot,
   type LucideIcon,
 } from "lucide-react";
 import api, { getApiErrorMessage } from "../services/api";
@@ -101,6 +104,9 @@ export function Models() {
     if (p.includes("ollama")) return Cpu;
     if (p.includes("gemini")) return Sparkles;
     if (p.includes("claude")) return Layers;
+    if (p.includes("groq")) return Zap;
+    if (p.includes("cloudflare")) return Cloud;
+    if (p.includes("openai")) return Bot;
     return Server;
   };
 

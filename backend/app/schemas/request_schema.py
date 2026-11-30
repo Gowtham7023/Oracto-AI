@@ -23,7 +23,8 @@ class RequestResponse(BaseModel):
 
     estimated_cost: float
     baseline_cost: float
-    actual_cost: float
+    actual_cost: float | None = None
+    cost_status: str | None = None
 
     latency_ms: int
 
@@ -45,3 +46,9 @@ class RequestResponse(BaseModel):
 
     routing_reason: str
     created_at: datetime
+
+    inference_time_ms: int | None = None
+    bleu_score: float | None = None
+    perplexity_score: float | None = None
+    hallucination_rate: float | None = None
+    rouge_score: float | None = None

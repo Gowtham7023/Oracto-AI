@@ -14,6 +14,8 @@ class ModelConfig:
     average_latency_ms: int
     enabled: bool = True
     is_benchmark: bool = False
+    priority: int = 10  # Lower number = higher routing priority within the same tier
+    cost_unknown: bool = False  # True when provider pricing is unverified; actual_cost stored as NULL
 
 
 def load_models() -> list[ModelConfig]:

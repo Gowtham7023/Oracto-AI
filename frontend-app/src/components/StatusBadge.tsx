@@ -149,6 +149,12 @@ export function ProviderBadge({ provider }: ProviderBadgeProps) {
   } else if (norm === "openai") {
     badgeColor = "bg-emerald-50 text-emerald-700 border-emerald-200";
     dotColor = "bg-emerald-500";
+  } else if (norm === "groq") {
+    badgeColor = "bg-orange-50 text-orange-700 border-orange-200";
+    dotColor = "bg-orange-500";
+  } else if (norm === "cloudflare") {
+    badgeColor = "bg-sky-50 text-sky-700 border-sky-200";
+    dotColor = "bg-sky-500";
   }
 
   return (

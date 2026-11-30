@@ -67,8 +67,9 @@ def test_fallbacks_exclude_failed_provider_and_respect_tier():
 
     assert all(model.provider != "gemini" for model in moderate_fallbacks)
     assert all(model.quality_tier >= 2 for model in moderate_fallbacks)
+    # Cloudflare GLM is now the Tier 3 fallback for complex tasks when Claude fails.
     assert all(model.quality_tier >= 3 for model in complex_fallbacks)
-    assert complex_fallbacks == []
+    assert any(model.provider == "cloudflare" for model in complex_fallbacks)
 
 
 def test_simple_routes_to_next_available_tier_eligible_model(monkeypatch):
@@ -80,27 +81,23 @@ def test_simple_routes_to_next_available_tier_eligible_model(monkeypatch):
     decision = RouterService().get_routing_decision("simple", 0.9)
 
     assert decision["required_tier"] == 1
-    assert decision["selected_provider"] == "gemini"
+    # When Ollama is unavailable, Groq (Tier 1 secondary, priority 2) is selected next
+    assert decision["selected_provider"] == "groq"
     assert all(model.quality_tier >= 1 for model in decision["available_models"])
 
 
 def test_complex_does_not_downgrade_when_claude_is_unavailable(monkeypatch):
     monkeypatch.setattr(
         "app.services.router_service.provider_service.check_availability",
-        lambda provider, model: (False, "Claude API key is not configured."),
+        lambda provider, model: (False, "API key is not configured."),
     )
 
     with pytest.raises(NoEligibleProviderError) as error:
         RouterService().get_routing_decision("complex", 0.9)
 
     assert error.value.required_tier == 3
-    assert error.value.checked_models == [
-        {
-            "provider": "claude",
-            "model": "claude-sonnet-4-6",
-            "quality_tier": 3,
-            "status": "unavailable",
-            "error_type": None,
-            "error_message": "Claude API key is not configured.",
-        }
-    ]
+    checked_providers = {item["provider"] for item in error.value.checked_models}
+    # Both Tier 3 models (claude and cloudflare) must be checked before giving up.
+    assert "claude" in checked_providers
+    assert "cloudflare" in checked_providers
+    assert all(item["status"] == "unavailable" for item in error.value.checked_models)

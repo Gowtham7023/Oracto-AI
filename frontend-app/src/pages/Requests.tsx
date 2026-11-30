@@ -30,7 +30,7 @@ function formatLatency(ms: number): string {
   return `${(ms / 1000).toFixed(1)} s`;
 }
 
-function formatCost(cost: number): string {
+function formatCost(cost: number | null | undefined): string {
   if (cost == null || isNaN(cost)) return "—";
   return `$${cost.toFixed(6)}`;
 }
@@ -710,6 +710,58 @@ export function Requests() {
                     {selectedRequest.verification_method || "Heuristic"}
                   </p>
                 </div>
+              </div>
+            </div>
+
+            {/* NLP Metrics Section */}
+            <div className="space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                NLP Metrics
+              </h3>
+              <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+                {[
+                  {
+                    label: "Inference Time",
+                    value: formatLatency(selectedRequest.inference_time_ms ?? selectedRequest.latency_ms),
+                    good: null,
+                  },
+                  {
+                    label: "BLEU Score",
+                    value: selectedRequest.bleu_score != null ? `${(selectedRequest.bleu_score * 100).toFixed(1)}%` : "—",
+                    good: selectedRequest.bleu_score != null ? selectedRequest.bleu_score >= 0.5 : null,
+                  },
+                  {
+                    label: "Perplexity",
+                    value: selectedRequest.perplexity_score != null ? selectedRequest.perplexity_score.toFixed(1) : "—",
+                    good: selectedRequest.perplexity_score != null ? selectedRequest.perplexity_score < 50 : null,
+                    lowerBetter: true,
+                  },
+                  {
+                    label: "Hallucination Rate",
+                    value: selectedRequest.hallucination_rate != null ? `${(selectedRequest.hallucination_rate * 100).toFixed(1)}%` : "—",
+                    good: selectedRequest.hallucination_rate != null ? selectedRequest.hallucination_rate <= 0.2 : null,
+                    lowerBetter: true,
+                  },
+                  {
+                    label: "ROUGE-L Score",
+                    value: selectedRequest.rouge_score != null ? `${(selectedRequest.rouge_score * 100).toFixed(1)}%` : "—",
+                    good: selectedRequest.rouge_score != null ? selectedRequest.rouge_score >= 0.5 : null,
+                  },
+                ].map(({ label, value, good }) => (
+                  <div key={label} className="rounded-lg border border-slate-200 bg-white p-3">
+                    <span className="text-slate-400 block text-[11px]">{label}</span>
+                    <p className="mt-1 text-base font-bold text-slate-900">{value}</p>
+                    {good !== null && (
+                      <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        good
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-rose-50 text-rose-700 border border-rose-200"
+                      }`}>
+                        {good ? "Good" : "Review"}
+                      </span>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
           </div>
