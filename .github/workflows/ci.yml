@@ -30,6 +30,8 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Run pytest test suite
+        env:
+          JWT_SECRET_KEY: "ci-test-jwt-secret-key-must-be-at-least-32-chars"
         run: pytest -v
 
   frontend-build:
