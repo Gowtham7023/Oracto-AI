@@ -12,6 +12,10 @@ class Settings(BaseSettings):
     app_version: str = "1.0.0"
     debug: bool = True
 
+    # BYOK Encryption & Credential Policy
+    oracto_encryption_key: str = ""
+    allow_env_provider_fallback: bool = True
+
     # Gemini
     gemini_api_key: str = ""
 

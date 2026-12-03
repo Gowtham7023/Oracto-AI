@@ -2,6 +2,7 @@ import {
   BarChart3,
   Bell,
   Database,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   MessageSquareText,
@@ -46,7 +47,10 @@ const navigationGroups: { label: string; items: NavigationItem[] }[] = [
   },
   {
     label: "System",
-    items: [{ name: "Settings", path: "/settings", icon: Settings2 }],
+    items: [
+      { name: "API Keys", path: "/api-keys", icon: KeyRound },
+      { name: "Settings", path: "/settings", icon: Settings2 },
+    ],
   },
 ];
 
@@ -82,6 +86,10 @@ const pageMeta: Record<string, { title: string; subtitle: string }> = {
   "/analytics": {
     title: "Analytics",
     subtitle: "Explore cost, routing, quality, and classifier performance.",
+  },
+  "/api-keys": {
+    title: "API Keys",
+    subtitle: "Securely manage your own provider API keys (BYOK).",
   },
   "/settings": {
     title: "Settings",

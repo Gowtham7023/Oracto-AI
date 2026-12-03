@@ -122,8 +122,14 @@ class QualityService:
         self,
         prompt: str,
         response: str,
+        gemini_api_key: str | None = None,
     ) -> dict:
-        if not settings.gemini_api_key:
+        api_key = (
+            gemini_api_key.strip()
+            if gemini_api_key is not None
+            else (settings.gemini_api_key.strip() if settings.allow_env_provider_fallback else "")
+        )
+        if not api_key:
             raise RuntimeError("Gemini judge is not configured.")
 
         judge_models = [
@@ -143,7 +149,7 @@ class QualityService:
         )
 
         client = OpenAI(
-            api_key=settings.gemini_api_key,
+            api_key=api_key,
             base_url=(
                 "https://generativelanguage.googleapis.com/"
                 "v1beta/openai/"
@@ -217,11 +223,13 @@ class QualityService:
         self,
         prompt: str,
         response: str,
+        gemini_api_key: str | None = None,
     ) -> dict:
         try:
             return self.verify_with_llm(
                 prompt=prompt,
                 response=response,
+                gemini_api_key=gemini_api_key,
             )
         except Exception as exc:
             heuristic_result = self.verify_with_heuristic(

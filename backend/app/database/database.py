@@ -5,8 +5,10 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
 from app.models.database_models import Base
-# Import auth models so Base.metadata.create_all() picks them up
+# Import auth, api_key & conversation models so Base.metadata.create_all() picks them up
 import app.models.auth_models  # noqa: F401
+import app.models.api_key_models  # noqa: F401
+import app.models.conversation_models  # noqa: F401
 
 # Resolve absolute path to canonical backend/oracto.db so working directory changes do not fork DB
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent

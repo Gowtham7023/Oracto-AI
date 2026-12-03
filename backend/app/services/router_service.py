@@ -217,6 +217,7 @@ class RouterService:
         complexity: str,
         confidence: float,
         config: RoutingConfig | None = None,
+        credentials_map: dict | None = None,
     ) -> dict:
         routing_cfg = config or self._routing_config
         required_tier = self.get_minimum_tier(complexity, config=routing_cfg)
@@ -242,10 +243,18 @@ class RouterService:
         available_models = []
         checked_models: list[dict[str, str | int | None]] = []
         for model in tier_eligible_models:
-            available, reason = provider_service.check_availability(
-                model.provider,
-                model.model_id,
-            )
+            creds = credentials_map.get(model.provider) if credentials_map is not None else None
+            if creds is not None and creds.source == "user":
+                available, reason = provider_service.check_availability(
+                    model.provider,
+                    model.model_id,
+                    credentials=creds,
+                )
+            else:
+                available, reason = provider_service.check_availability(
+                    model.provider,
+                    model.model_id,
+                )
             logger.info(
                 "[ProviderCheck] %s / %s -> %s%s",
                 model.provider,

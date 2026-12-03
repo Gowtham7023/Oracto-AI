@@ -1,10 +1,14 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowDown,
   ChevronDown,
   Gauge,
+  History,
   LoaderCircle,
+  MessageSquarePlus,
   Sliders,
+  Trash2,
   Wand2,
   Clock,
   BarChart2,
@@ -18,9 +22,16 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import api, { getApiErrorMessage } from "../services/api";
-import type { CompletionRequest, CompletionResponse } from "../types/api";
+import { conversationService } from "../services/conversationService";
+import type {
+  CompletionRequest,
+  CompletionResponse,
+  ConversationMessage,
+  ConversationSummary,
+} from "../types/api";
 
 export function Playground() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [prompt, setPrompt] = useState("");
   const [generationMode, setGenerationMode] = useState<"automatic" | "manual">("manual");
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -32,19 +43,95 @@ export function Playground() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  // Continuous conversation state
+  const [conversationId, setConversationId] = useState<string | null>(
+    () => searchParams.get("c")
+  );
+  const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  const loadConversationsList = useCallback(async () => {
+    try {
+      const list = await conversationService.list();
+      setConversations(list);
+    } catch {
+      // Non-blocking: history dropdown stays empty if fetch fails
+    }
+  }, []);
+
+  const openConversation = useCallback(
+    async (id: string) => {
+      setLoadingHistory(true);
+      setError("");
+      try {
+        const detail = await conversationService.get(id);
+        setConversationId(detail.id);
+        setMessages(detail.messages);
+        setResult(null);
+        setSearchParams({ c: detail.id }, { replace: true });
+      } catch (err) {
+        setError(getApiErrorMessage(err, "Unable to load conversation."));
+        setConversationId(null);
+        setMessages([]);
+        setSearchParams({}, { replace: true });
+      } finally {
+        setLoadingHistory(false);
+      }
+    },
+    [setSearchParams]
+  );
+
+  useEffect(() => {
+    void loadConversationsList();
+    const initialId = searchParams.get("c");
+    if (initialId) {
+      void openConversation(initialId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
+
+  const startNewChat = () => {
+    if (loading) return;
+    setConversationId(null);
+    setMessages([]);
+    setResult(null);
+    setError("");
+    setPrompt("");
+    setSearchParams({}, { replace: true });
+  };
+
+  const handleDeleteConversation = async () => {
+    if (!conversationId || loading) return;
+    try {
+      await conversationService.remove(conversationId);
+      startNewChat();
+      await loadConversationsList();
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Unable to delete conversation."));
+    }
+  };
+
   const runPrompt = async () => {
-    if (!prompt.trim()) {
+    if (loading) return;
+    const trimmed = prompt.trim();
+    if (!trimmed) {
       setError("Please enter a prompt.");
       return;
     }
 
     setLoading(true);
     setError("");
-    setResult(null);
 
     try {
       const payload: CompletionRequest = {
-        prompt,
+        prompt: trimmed,
+        ...(conversationId ? { conversation_id: conversationId } : {}),
         generation_mode: generationMode,
         ...(generationMode === "manual"
           ? { temperature, max_tokens: maxTokens }
@@ -54,7 +141,38 @@ export function Playground() {
       };
 
       const response = await api.post<CompletionResponse>("/completions", payload);
-      setResult(response.data);
+      const data = response.data;
+      setResult(data);
+
+      const activeId = data.conversation_id ?? conversationId;
+      if (activeId) {
+        setConversationId(activeId);
+        setSearchParams({ c: activeId }, { replace: true });
+      }
+
+      const nowIso = new Date().toISOString();
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now(),
+          role: "user",
+          content: trimmed,
+          created_at: nowIso,
+        },
+        {
+          id: Date.now() + 1,
+          role: "assistant",
+          content: data.output || "The provider returned an empty response.",
+          request_id: data.request_id,
+          provider: data.provider,
+          model: data.model,
+          complexity: data.complexity,
+          created_at: nowIso,
+        },
+      ]);
+
+      setPrompt("");
+      void loadConversationsList();
     } catch (err: unknown) {
       setError(
         getApiErrorMessage(err, "Unable to process the prompt."),
@@ -67,6 +185,57 @@ export function Playground() {
   return (
     <div className="space-y-6">
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        {/* Conversation Controls Bar */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-2">
+            <History className="h-4 w-4 text-slate-400" />
+            <select
+              id="conversation-history-select"
+              aria-label="Conversation history"
+              value={conversationId ?? ""}
+              disabled={loading || loadingHistory}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val) {
+                  void openConversation(val);
+                } else {
+                  startNewChat();
+                }
+              }}
+              className="max-w-xs rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 outline-none transition focus:border-indigo-500"
+            >
+              <option value="">Current / New Conversation</option>
+              {conversations.map((conv) => (
+                <option key={conv.id} value={conv.id}>
+                  {conv.title} ({conv.message_count} msgs)
+                </option>
+              ))}
+            </select>
+            {conversationId && (
+              <button
+                type="button"
+                onClick={() => void handleDeleteConversation()}
+                disabled={loading}
+                title="Delete conversation"
+                className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            id="new-chat-btn"
+            onClick={startNewChat}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-50"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5 text-indigo-600" />
+            New Chat
+          </button>
+        </div>
+
         <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
             <label htmlFor="playground-prompt" className="text-sm font-medium text-slate-700">
@@ -76,8 +245,14 @@ export function Playground() {
               id="playground-prompt"
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void runPrompt();
+                }
+              }}
               className="mt-3 min-h-52 w-full rounded-xl border border-slate-200 bg-white p-4 text-base text-slate-900 outline-none transition focus:border-indigo-500"
-              placeholder="Describe the task you want Oracto to route..."
+              placeholder="Describe the task or ask a follow-up question... (Enter to send, Shift+Enter for new line)"
             />
 
             {/* Generation Settings Status Card */}
@@ -288,7 +463,20 @@ export function Playground() {
 
             {error && (
               <div className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                {error}
+                <p>{error}</p>
+                {(error.toLowerCase().includes("configure your api keys") ||
+                  error.toLowerCase().includes("no eligible llm provider") ||
+                  error.toLowerCase().includes("not configured")) && (
+                  <p className="mt-2">
+                    Configure your API keys to use this provider:{" "}
+                    <Link
+                      to="/api-keys"
+                      className="font-semibold text-indigo-700 underline hover:text-indigo-800"
+                    >
+                      Go to API Keys →
+                    </Link>
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -302,11 +490,51 @@ export function Playground() {
               </div>
             </div>
 
-            <div className="mt-4 min-h-[300px] rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 text-slate-700">
-              {result ? (
-                <div className="whitespace-pre-wrap">{result.output || "The provider returned an empty response."}</div>
+            <div className="mt-4 min-h-[300px] max-h-[520px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 text-slate-700">
+              {loadingHistory ? (
+                <div className="flex h-full min-h-[260px] items-center justify-center gap-2 text-slate-400">
+                  <LoaderCircle className="h-4 w-4 animate-spin" />
+                  Loading conversation...
+                </div>
+              ) : messages.length > 0 || loading ? (
+                <div className="space-y-4">
+                  {messages.map((msg) => (
+                    <div
+                      key={msg.id}
+                      className={`rounded-xl border p-3.5 ${
+                        msg.role === "user"
+                          ? "border-indigo-200 bg-indigo-50/70 text-slate-900"
+                          : "border-slate-200 bg-white text-slate-800"
+                      }`}
+                    >
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider">
+                        <span
+                          className={
+                            msg.role === "user" ? "text-indigo-700" : "text-slate-600"
+                          }
+                        >
+                          {msg.role === "user" ? "You" : "ORACTO"}
+                        </span>
+                        {msg.role === "assistant" && msg.provider && (
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-medium lowercase text-slate-600">
+                            {msg.provider} / {msg.model}
+                            {msg.complexity ? ` · ${msg.complexity}` : ""}
+                          </span>
+                        )}
+                      </div>
+                      <div className="whitespace-pre-wrap">{msg.content}</div>
+                    </div>
+                  ))}
+                  {loading && (
+                    <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs font-medium text-slate-500">
+                      <LoaderCircle className="h-4 w-4 animate-spin text-indigo-600" />
+                      ORACTO is routing and generating a response...
+                    </div>
+                  )}
+                  <div ref={messagesEndRef} />
+                </div>
               ) : (
-                <div className="flex h-full items-center justify-center text-center text-slate-400">
+                <div className="flex h-full min-h-[260px] items-center justify-center text-center text-slate-400">
                   Awaiting a routed response from Oracto.
                 </div>
               )}

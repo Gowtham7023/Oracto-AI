@@ -28,7 +28,9 @@ import logging
 import math
 import os
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from collections import Counter
 from typing import Any
@@ -45,6 +47,7 @@ from app.schemas.evaluation_schema import (
     NlpEvaluationDetail,
     ReferenceMetrics,
 )
+from app.services.api_key_service import get_user_credentials_map
 from app.services.provider_service import provider_service
 
 logger = logging.getLogger(__name__)
@@ -55,6 +58,7 @@ logger = logging.getLogger(__name__)
 _BERT_TOKENIZER = None
 _BERT_MODEL = None
 _BERT_LOAD_ATTEMPTED = False
+_BERT_LOCK = threading.Lock()
 
 
 def _get_bert_model():
@@ -63,26 +67,30 @@ def _get_bert_model():
     if _BERT_LOAD_ATTEMPTED:
         return _BERT_TOKENIZER, _BERT_MODEL
 
-    _BERT_LOAD_ATTEMPTED = True
-    try:
-        from transformers import AutoModel, AutoTokenizer
+    with _BERT_LOCK:
+        if _BERT_LOAD_ATTEMPTED:
+            return _BERT_TOKENIZER, _BERT_MODEL
 
-        model_name = "sentence-transformers/all-MiniLM-L6-v2"
-        _BERT_TOKENIZER = AutoTokenizer.from_pretrained(
-            model_name, local_files_only=True
-        )
-        _BERT_MODEL = AutoModel.from_pretrained(
-            model_name, local_files_only=True
-        )
-        _BERT_MODEL.eval()
-        logger.info("Loaded BERTScore model offline: %s", model_name)
-    except Exception as exc:
-        logger.warning(
-            "Could not load local BERTScore model offline (%s); using semantic token alignment fallback.",
-            exc,
-        )
-        _BERT_TOKENIZER = None
-        _BERT_MODEL = None
+        _BERT_LOAD_ATTEMPTED = True
+        try:
+            from transformers import AutoModel, AutoTokenizer
+
+            model_name = "sentence-transformers/all-MiniLM-L6-v2"
+            _BERT_TOKENIZER = AutoTokenizer.from_pretrained(
+                model_name, local_files_only=True
+            )
+            _BERT_MODEL = AutoModel.from_pretrained(
+                model_name, local_files_only=True
+            )
+            _BERT_MODEL.eval()
+            logger.info("Loaded BERTScore model offline: %s", model_name)
+        except Exception as exc:
+            logger.warning(
+                "Could not load local BERTScore model offline (%s); using semantic token alignment fallback.",
+                exc,
+            )
+            _BERT_TOKENIZER = None
+            _BERT_MODEL = None
 
     return _BERT_TOKENIZER, _BERT_MODEL
 
@@ -611,21 +619,78 @@ class NlpEvaluationService:
                 "errors": 0,
             }
 
-        # Run items across models
-        for item in dataset_items:
-            prompt = item["prompt"]
-            reference = item.get("reference_answer")
-            category = item.get("category", "General")
+        # Pre-warm BERTScore model before spawning worker threads
+        _get_bert_model()
+        credentials_map = (
+            get_user_credentials_map(db, user_id)
+            if (db is not None and user_id is not None)
+            else None
+        )
 
-            for target in targets:
-                key = f"{target.provider}:{target.model_id}"
-                stat = model_stats[key]
+        def _make_failed_item(
+            item: dict,
+            target: ModelTarget,
+            err_msg: str,
+        ) -> ItemEvaluationResult:
+            return ItemEvaluationResult(
+                item_id=item.get("id", 0),
+                prompt=item["prompt"],
+                reference_answer=item.get("reference_answer"),
+                category=item.get("category", "General"),
+                provider=target.provider,
+                model=target.model_id,
+                output="",
+                latency_ms=0,
+                reference_metrics=None,
+                judge_metrics=JudgeMetrics(
+                    factuality=0.0,
+                    relevance=0.0,
+                    coherence=0.0,
+                    fluency=0.0,
+                    completeness=0.0,
+                    overall=0.0,
+                    judge_model="error",
+                    scoring_method="none",
+                    reasoning=f"Generation failed: {err_msg}",
+                ),
+                status="failed",
+                error_message=err_msg,
+            )
+
+        def _evaluate_target_model(
+            target: ModelTarget,
+        ) -> tuple[str, list[ItemEvaluationResult]]:
+            key = f"{target.provider}:{target.model_id}"
+            stat = model_stats[key]
+            local_results: list[ItemEvaluationResult] = []
+
+            target_creds = (
+                credentials_map.get(target.provider)
+                if credentials_map is not None
+                else None
+            )
+            ok, avail_msg = provider_service.check_availability(
+                target.provider,
+                target.model_id,
+                credentials=target_creds,
+            )
+            if not ok:
+                stat["errors"] += len(dataset_items)
+                for item in dataset_items:
+                    local_results.append(_make_failed_item(item, target, avail_msg))
+                return key, local_results
+
+            for idx, item in enumerate(dataset_items):
+                prompt = item["prompt"]
+                reference = item.get("reference_answer")
+                category = item.get("category", "General")
 
                 try:
                     gen_res = provider_service.generate(
                         provider=target.provider,
                         model=target.model_id,
                         prompt=prompt,
+                        credentials=target_creds,
                     )
                     output = gen_res["output"]
                     latency_ms = gen_res.get("latency_ms", 0)
@@ -660,7 +725,7 @@ class NlpEvaluationService:
                     stat["judge_scores"]["completeness"].append(jm.completeness)
                     stat["judge_scores"]["overall"].append(jm.overall)
 
-                    item_results.append(
+                    local_results.append(
                         ItemEvaluationResult(
                             item_id=item.get("id", 0),
                             prompt=prompt,
@@ -677,39 +742,47 @@ class NlpEvaluationService:
                     )
 
                 except Exception as exc:
+                    err_str = str(exc)
                     stat["errors"] += 1
                     logger.error(
                         "Evaluation item failed on %s/%s: %s",
                         target.provider,
                         target.model_id,
-                        exc,
+                        err_str,
                     )
-                    item_results.append(
-                        ItemEvaluationResult(
-                            item_id=item.get("id", 0),
-                            prompt=prompt,
-                            reference_answer=reference,
-                            category=category,
-                            provider=target.provider,
-                            model=target.model_id,
-                            output="",
-                            latency_ms=0,
-                            reference_metrics=None,
-                            judge_metrics=JudgeMetrics(
-                                factuality=0.0,
-                                relevance=0.0,
-                                coherence=0.0,
-                                fluency=0.0,
-                                completeness=0.0,
-                                overall=0.0,
-                                judge_model="error",
-                                scoring_method="none",
-                                reasoning=f"Generation failed: {str(exc)}",
-                            ),
-                            status="failed",
-                            error_message=str(exc),
-                        )
-                    )
+                    local_results.append(_make_failed_item(item, target, err_str))
+
+                    # Fail fast on item 0 if the model/provider is fundamentally broken
+                    # (e.g. 404 model not found, 401 unauthorized, low credits)
+                    if idx == 0:
+                        for rem_item in dataset_items[1:]:
+                            stat["errors"] += 1
+                            local_results.append(
+                                _make_failed_item(rem_item, target, err_str)
+                            )
+                        break
+
+            return key, local_results
+
+        # Run target models in parallel so 6 models x 10 items completes in ~15-30s
+        results_by_key: dict[str, list[ItemEvaluationResult]] = {}
+        max_workers = max(1, min(len(targets), 6))
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {
+                executor.submit(_evaluate_target_model, target): target
+                for target in targets
+            }
+            for fut in as_completed(futures):
+                key, model_items = fut.result()
+                results_by_key[key] = model_items
+
+        # Re-assemble item_results in consistent (item, target) order
+        for idx in range(len(dataset_items)):
+            for target in targets:
+                key = f"{target.provider}:{target.model_id}"
+                model_items = results_by_key.get(key, [])
+                if idx < len(model_items):
+                    item_results.append(model_items[idx])
 
         # Build summaries
         summaries: list[ModelEvaluationSummary] = []

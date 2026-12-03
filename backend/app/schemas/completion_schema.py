@@ -50,6 +50,7 @@ class GenerationSettingsResponse(BaseModel):
 
 class CompletionRequest(BaseModel):
     prompt: str = Field(min_length=1)
+    conversation_id: str | None = Field(default=None, description="Optional existing conversation ID for continuous chat")
     generation_mode: str = Field(default="automatic")
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, gt=0)
@@ -59,6 +60,7 @@ class CompletionRequest(BaseModel):
 
 class CompletionResponse(BaseModel):
     request_id: str
+    conversation_id: str | None = None
     output: str
 
     complexity: str

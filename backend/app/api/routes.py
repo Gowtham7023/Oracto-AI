@@ -26,7 +26,14 @@ from app.schemas.routing_config_schema import (
     RoutingConfig,
     RoutingConfigUpdate,
 )
+from app.services.api_key_service import get_user_credentials_map
 from app.services.complexity_service import complexity_service
+from app.services.conversation_service import (
+    build_llm_messages,
+    get_or_create_conversation_for_turn,
+    get_user_conversation,
+    save_conversation_turn,
+)
 from app.services.cost_service import cost_service
 from app.services.escalation_service import escalation_service
 from app.services.generation_settings_service import generation_settings_service
@@ -727,9 +734,37 @@ def create_completion(
     request_id = str(uuid.uuid4())
 
     # -------------------------------------------------
-    # User routing config
+    # User routing config, BYOK credentials & conversation context
     # -------------------------------------------------
     routing_config = router_service.get_user_routing_config(db, current_user.id)
+    credentials_map = get_user_credentials_map(db, current_user.id)
+    user_secrets = [
+        s
+        for creds in credentials_map.values()
+        for s in (creds.api_key, creds.account_id)
+        if s
+    ]
+
+    active_conversation = None
+    if request.conversation_id:
+        active_conversation = get_user_conversation(
+            db,
+            current_user.id,
+            request.conversation_id,
+        )
+        if active_conversation is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Conversation not found.",
+            )
+        llm_messages = build_llm_messages(
+            db=db,
+            conversation_id=active_conversation.id,
+            user_id=current_user.id,
+            new_prompt=request.prompt,
+        )
+    else:
+        llm_messages = [{"role": "user", "content": request.prompt}]
 
     # -------------------------------------------------
     # 1. Analyze prompt complexity
@@ -771,12 +806,15 @@ def create_completion(
             complexity=complexity,
             confidence=confidence,
             config=routing_config,
+            credentials_map=credentials_map,
         )
     except NoEligibleProviderError as exc:
         raise HTTPException(
             status_code=503,
             detail={
-                "message": str(exc),
+                "message": (
+                    f"{str(exc)} Configure your API keys to use this provider."
+                ),
                 "required_tier": exc.required_tier,
                 "attempted_models": exc.checked_models,
             },
@@ -855,6 +893,8 @@ def create_completion(
                 temperature=resolved_temperature,
                 max_tokens=resolved_max_tokens,
                 on_request_start=mark_provider_request_start,
+                credentials=credentials_map.get(model_config.provider),
+                messages=llm_messages,
             )
 
             # Spans the first provider request through this response, including retries.
@@ -885,7 +925,10 @@ def create_completion(
                     * 1000
                 )
 
-            error_message = provider_service.describe_error(exc)
+            error_message = provider_service.describe_error(
+                exc,
+                extra_secrets=user_secrets,
+            )
             logger.warning(
                 "[ProviderCheck] %s / %s -> generation failed (%s): %s",
                 model_config.provider,
@@ -924,7 +967,8 @@ def create_completion(
                 "message": (
                     f"No eligible LLM provider is available for "
                     f"complexity '{complexity}' (required tier "
-                    f"{required_tier}). Checked: {failure_details}"
+                    f"{required_tier}). Configure your API keys to use this provider. "
+                    f"Checked: {failure_details}"
                 ),
                 "required_tier": required_tier,
                 "attempted_models": attempted_models,
@@ -987,9 +1031,15 @@ def create_completion(
     # 9. Initial quality verification
     # -------------------------------------------------
 
+    user_gemini_key = (
+        credentials_map["gemini"].api_key
+        if "gemini" in credentials_map
+        else None
+    )
     quality_result = quality_service.verify(
         prompt=request.prompt,
         response=result["output"],
+        gemini_api_key=user_gemini_key,
     )
 
     quality_score = float(
@@ -1073,6 +1123,10 @@ def create_completion(
                             temperature=resolved_temperature,
                             max_tokens=resolved_max_tokens,
                             on_request_start=mark_provider_request_start,
+                            credentials=credentials_map.get(
+                                escalation_model.provider
+                            ),
+                            messages=llm_messages,
                         )
                     )
                     escalation_generated = True
@@ -1130,6 +1184,7 @@ def create_completion(
                                     "output"
                                 ]
                             ),
+                            gemini_api_key=user_gemini_key,
                         )
                     )
 
@@ -1278,6 +1333,26 @@ def create_completion(
     db.commit()
     db.refresh(record)
 
+    # Save continuous conversation turn only after successful completion
+    if active_conversation is None:
+        active_conversation = get_or_create_conversation_for_turn(
+            db=db,
+            user_id=current_user.id,
+            conversation_id=None,
+            first_prompt=request.prompt,
+        )
+    save_conversation_turn(
+        db=db,
+        conversation=active_conversation,
+        user_id=current_user.id,
+        user_prompt=request.prompt,
+        assistant_output=result["output"],
+        request_id=request_id,
+        provider=final_model_config.provider,
+        model=final_model_config.model_id,
+        complexity=complexity,
+    )
+
     # -------------------------------------------------
     # 13. Optional NLP Evaluation (Playground & Reference Ground Truth)
     # -------------------------------------------------
@@ -1300,6 +1375,7 @@ def create_completion(
 
     return {
         "request_id": request_id,
+        "conversation_id": active_conversation.id,
         "output": result["output"],
         "complexity": complexity,
         "confidence": confidence,

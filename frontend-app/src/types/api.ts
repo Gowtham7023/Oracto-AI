@@ -146,6 +146,7 @@ export interface GenerationSettings {
 
 export interface CompletionRequest {
   prompt: string;
+  conversation_id?: string;
   generation_mode?: "automatic" | "manual";
   temperature?: number;
   max_tokens?: number;
@@ -183,6 +184,7 @@ export interface NlpEvaluationDetail {
 
 export interface CompletionResponse {
   request_id: string;
+  conversation_id?: string | null;
   output: string;
   complexity: string;
   confidence: number;
@@ -397,4 +399,75 @@ export interface DatasetItem {
   dataset_id: string;
   is_custom: boolean;
   created_at?: string | null;
+}
+
+export type ApiKeyProvider =
+  | "ollama"
+  | "groq"
+  | "gemini"
+  | "openai"
+  | "claude"
+  | "cloudflare";
+
+export interface ApiKeyStatus {
+  provider: ApiKeyProvider;
+  display_name: string;
+  tier: number;
+  model_id: string;
+  is_configured: boolean;
+  source: "user" | "env" | "none";
+  masked_key?: string | null;
+  masked_account_id?: string | null;
+  base_url?: string | null;
+  connection_status: "untested" | "connected" | "failed";
+  last_tested_at?: string | null;
+  last_error?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ApiKeyUpsertPayload {
+  api_key: string;
+  account_id?: string;
+  base_url?: string;
+}
+
+export interface ApiKeyTestPayload {
+  api_key?: string;
+  account_id?: string;
+  base_url?: string;
+}
+
+export interface ApiKeyTestResponse {
+  provider: ApiKeyProvider;
+  success: boolean;
+  connection_status: "connected" | "failed";
+  message: string;
+  tested_at: string;
+}
+
+export interface ConversationMessage {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  request_id?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  complexity?: string | null;
+  created_at: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationDetail {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  messages: ConversationMessage[];
 }

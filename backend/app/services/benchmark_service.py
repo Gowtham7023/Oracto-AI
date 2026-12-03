@@ -26,6 +26,7 @@ import time
 import uuid
 from datetime import datetime
 
+from app.services.api_key_service import get_user_credentials_map
 from app.services.benchmark_dataset import BENCHMARK_DATASET
 from app.services.metrics_service import (
     compute_bleu,
@@ -46,25 +47,45 @@ _SAMPLE_SIZE = 10
 # Provider candidates — tried in order; first available is used.
 # ---------------------------------------------------------------------------
 _PROVIDER_CANDIDATES = [
-    {"provider": "ollama", "model": "llama3.2:3b"},
+    {"provider": "groq", "model": "qwen/qwen3.8-27b"},
+    {"provider": "openai", "model": "gpt-4o-mini"},
     {"provider": "gemini", "model": "gemini-3.8-flash"},
-    {"provider": "claude", "model": "claude-haiku-4-5"},
+    {"provider": "claude", "model": "claude-sonnet-4-6"},
+    {"provider": "cloudflare", "model": "@cf/zai-org/glm-4.7-flash"},
+    {"provider": "ollama", "model": "llama3.2:3b"},
 ]
+
+
+def _get_available_providers(credentials_map: dict | None = None) -> list[dict]:
+    """Return all configured/reachable provider+model candidates in priority order."""
+    available: list[dict] = []
+    for candidate in _PROVIDER_CANDIDATES:
+        creds = (
+            credentials_map.get(candidate["provider"])
+            if credentials_map is not None
+            else None
+        )
+        ok, _msg = provider_service.check_availability(
+            candidate["provider"],
+            candidate["model"],
+            credentials=creds,
+        )
+        if ok:
+            available.append(candidate)
+    return available
 
 
 def _pick_provider() -> dict | None:
     """Return the first provider+model that is reachable."""
-    for candidate in _PROVIDER_CANDIDATES:
-        ok, _msg = provider_service.check_availability(
-            candidate["provider"], candidate["model"]
+    available = _get_available_providers()
+    if available:
+        candidate = available[0]
+        logger.info(
+            "Benchmark using provider=%s model=%s",
+            candidate["provider"],
+            candidate["model"],
         )
-        if ok:
-            logger.info(
-                "Benchmark using provider=%s model=%s",
-                candidate["provider"],
-                candidate["model"],
-            )
-            return candidate
+        return candidate
     return None
 
 
@@ -181,8 +202,13 @@ def run_benchmark(db=None, user_id: int | None = None) -> dict:
         dataset_source = "fixed_dataset"
     logger.info("Benchmark dataset source: %s (%d items)", dataset_source, len(dataset))
 
-    candidate = _pick_provider()
-    if candidate is None:
+    credentials_map = (
+        get_user_credentials_map(db, user_id)
+        if (db is not None and user_id is not None)
+        else None
+    )
+    available_candidates = _get_available_providers(credentials_map=credentials_map)
+    if not available_candidates:
         return {
             "run_id": run_id,
             "provider": "none",
@@ -198,87 +224,112 @@ def run_benchmark(db=None, user_id: int | None = None) -> dict:
             "avg_hallucination": None,
             "perplexity_score": None,
             "per_item_results": [],
-            "error": "No provider available. Configure Gemini/Claude API key or start Ollama.",
+            "error": "No provider available. Configure an API key in backend/.env.",
         }
 
-    prov = candidate["provider"]
-    model = candidate["model"]
+    prov = available_candidates[0]["provider"]
+    model = available_candidates[0]["model"]
     per_item: list[dict] = []
 
-    for item in dataset:
-        prompt = item["prompt"]
-        reference = item["reference"]
-        try:
-            t0 = time.perf_counter()
-            result = provider_service.generate(
-                provider=prov,
-                model=model,
-                prompt=prompt,
-                temperature=0.0,
-                max_tokens=300,
-            )
-            inference_ms = int((time.perf_counter() - t0) * 1000)
+    for cand_idx, candidate in enumerate(available_candidates):
+        prov = candidate["provider"]
+        model = candidate["model"]
+        per_item = []
+        aborted_early = False
+        logger.info("Benchmark attempting provider=%s model=%s", prov, model)
 
-            response = result.get("output", "").strip()
-            if not response:
-                raise ValueError("Empty response from provider")
+        for item_idx, item in enumerate(dataset):
+            prompt = item["prompt"]
+            reference = item["reference"]
+            try:
+                t0 = time.perf_counter()
+                result = provider_service.generate(
+                    provider=prov,
+                    model=model,
+                    prompt=prompt,
+                    temperature=0.0,
+                    max_tokens=300,
+                    credentials=(
+                        credentials_map.get(prov)
+                        if credentials_map is not None
+                        else None
+                    ),
+                )
+                inference_ms = int((time.perf_counter() - t0) * 1000)
 
-            bleu = compute_bleu(response, reference)
-            rouge = compute_rouge_l(response, reference)
-            hallucination = compute_hallucination_rate(response, reference)
+                response = result.get("output", "").strip()
+                if not response:
+                    raise ValueError("Empty response from provider")
 
-            # Local Scorer Perplexity (DistilGPT-2)
-            ppl_res = perplexity_service.compute_perplexity(response)
-            perplexity = ppl_res.score
+                bleu = compute_bleu(response, reference)
+                rouge = compute_rouge_l(response, reference)
+                hallucination = compute_hallucination_rate(response, reference)
 
-            per_item.append(
-                {
-                    "id": item["id"],
-                    "category": item["category"],
-                    "prompt": prompt,
-                    "reference": reference,
-                    "response": response,
-                    "inference_ms": inference_ms,
-                    "bleu": bleu,
-                    "rouge_l": rouge,
-                    "hallucination_rate": hallucination,
-                    "perplexity": perplexity,
-                    "perplexity_status": ppl_res.status,
-                    "perplexity_model": ppl_res.model,
-                    "perplexity_evaluation_time_ms": ppl_res.evaluation_time_ms,
-                    "error": None,
-                }
-            )
-            logger.info(
-                "Benchmark item %d done — bleu=%.4f rouge=%.4f hall=%.4f ppl=%s inf=%dms",
-                item["id"],
-                bleu or 0,
-                rouge or 0,
-                hallucination or 0,
-                f"{perplexity:.2f}" if perplexity is not None else "N/A",
-                inference_ms,
-            )
+                # Local Scorer Perplexity (DistilGPT-2)
+                ppl_res = perplexity_service.compute_perplexity(response)
+                perplexity = ppl_res.score
 
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Benchmark item %d failed: %s", item["id"], exc)
-            per_item.append(
-                {
-                    "id": item["id"],
-                    "category": item["category"],
-                    "prompt": prompt,
-                    "reference": reference,
-                    "response": None,
-                    "inference_ms": None,
-                    "bleu": None,
-                    "rouge_l": None,
-                    "hallucination_rate": None,
-                    "perplexity": None,
-                    "perplexity_status": "skipped",
-                    "perplexity_model": "distilgpt2",
-                    "perplexity_evaluation_time_ms": None,
-                    "error": str(exc),
-                }
-            )
+                per_item.append(
+                    {
+                        "id": item["id"],
+                        "category": item["category"],
+                        "prompt": prompt,
+                        "reference": reference,
+                        "response": response,
+                        "inference_ms": inference_ms,
+                        "bleu": bleu,
+                        "rouge_l": rouge,
+                        "hallucination_rate": hallucination,
+                        "perplexity": perplexity,
+                        "perplexity_status": ppl_res.status,
+                        "perplexity_model": ppl_res.model,
+                        "perplexity_evaluation_time_ms": ppl_res.evaluation_time_ms,
+                        "error": None,
+                    }
+                )
+                logger.info(
+                    "Benchmark item %d done — bleu=%.4f rouge=%.4f hall=%.4f ppl=%s inf=%dms",
+                    item["id"],
+                    bleu or 0,
+                    rouge or 0,
+                    hallucination or 0,
+                    f"{perplexity:.2f}" if perplexity is not None else "N/A",
+                    inference_ms,
+                )
+
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Benchmark item %d failed (%s/%s): %s", item["id"], prov, model, exc)
+                per_item.append(
+                    {
+                        "id": item["id"],
+                        "category": item["category"],
+                        "prompt": prompt,
+                        "reference": reference,
+                        "response": None,
+                        "inference_ms": None,
+                        "bleu": None,
+                        "rouge_l": None,
+                        "hallucination_rate": None,
+                        "perplexity": None,
+                        "perplexity_status": "skipped",
+                        "perplexity_model": "distilgpt2",
+                        "perplexity_evaluation_time_ms": None,
+                        "error": str(exc),
+                    }
+                )
+                # If the first item fails and we have another provider candidate,
+                # fail fast and fall back to the next configured provider.
+                if item_idx == 0 and cand_idx < len(available_candidates) - 1:
+                    logger.info(
+                        "Falling back from %s/%s to next available benchmark provider...",
+                        prov,
+                        model,
+                    )
+                    aborted_early = True
+                    break
+
+        if not aborted_early:
+            break
 
     # Aggregate — only over successfully completed items
     completed = [r for r in per_item if r["error"] is None]
@@ -290,6 +341,11 @@ def run_benchmark(db=None, user_id: int | None = None) -> dict:
 
     ppl_avg = _avg("perplexity")
     ppl_eval_time = _avg("perplexity_evaluation_time_ms")
+    run_error = (
+        failed[0]["error"]
+        if len(completed) == 0 and failed
+        else None
+    )
 
     return {
         "run_id": run_id,
@@ -297,7 +353,7 @@ def run_benchmark(db=None, user_id: int | None = None) -> dict:
         "model": model,
         "started_at": started_at,
         "completed_at": datetime.utcnow(),
-        "total_items": len(BENCHMARK_DATASET),
+        "total_items": len(dataset),
         "completed_items": len(completed),
         "failed_items": len(failed),
         "avg_inference_ms": _avg("inference_ms"),
@@ -309,7 +365,7 @@ def run_benchmark(db=None, user_id: int | None = None) -> dict:
         "perplexity_model": "distilgpt2",
         "perplexity_evaluation_time_ms": ppl_eval_time,
         "per_item_results": per_item,
-        "error": None,
+        "error": run_error,
     }
 
 

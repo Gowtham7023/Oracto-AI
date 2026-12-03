@@ -5,6 +5,7 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { MainLayout } from "./layouts/MainLayout";
 
 import { Analytics } from "./pages/Analytics";
+import { ApiKeys } from "./pages/ApiKeys";
 import { Dashboard } from "./pages/Dashboard";
 import { Evaluation } from "./pages/Evaluation";
 import { Login } from "./pages/Login";
@@ -43,6 +44,7 @@ function App() {
             <Route path="/routing" element={<Routing />} />
             <Route path="/quality" element={<Quality />} />
             <Route path="/analytics" element={<Analytics />} />
+            <Route path="/api-keys" element={<ApiKeys />} />
             <Route path="/settings" element={<Settings />} />
           </Route>
 

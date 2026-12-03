@@ -33,6 +33,7 @@ jobs:
       - name: Run pytest test suite
         env:
           JWT_SECRET_KEY: "ci-test-jwt-secret-key-must-be-at-least-32-chars"
+          ORACTO_ENCRYPTION_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
         run: pytest -v
 
   frontend-build:
