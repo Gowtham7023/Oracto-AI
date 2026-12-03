@@ -229,6 +229,7 @@ def test_refresh_token_reuse_detection(auth_client: TestClient):
     auth_client.post("/api/v1/auth/refresh")
 
     # Replay the old (now revoked) token — should revoke entire family
+    auth_client.cookies.clear()
     auth_client.cookies.set("refresh_token", original_token, path="/api/v1/auth")
     r = auth_client.post("/api/v1/auth/refresh")
     assert r.status_code == 401
