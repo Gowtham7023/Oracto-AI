@@ -1,0 +1,242 @@
+[
+  {
+    "id": "simple-01",
+    "complexity": "simple",
+    "prompt": "What is an API?",
+    "reference_answer": "An API (Application Programming Interface) is a set of rules that allows software applications to communicate. A weather app, for example, can call a weather API to request current conditions and receive structured data.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 2
+  },
+  {
+    "id": "simple-02",
+    "complexity": "simple",
+    "prompt": "What is the difference between RAM and storage?",
+    "reference_answer": "RAM is temporary working memory used while programs run. Storage, such as an SSD, keeps files and applications when the computer is turned off. RAM is generally faster; storage is persistent.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 2
+  },
+  {
+    "id": "simple-03",
+    "complexity": "simple",
+    "prompt": "What is machine learning?",
+    "reference_answer": "Machine learning is a branch of AI in which computers learn patterns from data to make predictions or decisions, rather than requiring a separate hand-written rule for every situation.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 2
+  },
+  {
+    "id": "simple-04",
+    "complexity": "simple",
+    "prompt": "What is a primary key in a database?",
+    "reference_answer": "A primary key uniquely identifies each row in a table. It prevents duplicate row identities and can be referenced by foreign keys in related tables.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 2
+  },
+  {
+    "id": "simple-05",
+    "complexity": "simple",
+    "prompt": "What does HTTP 404 mean?",
+    "reference_answer": "HTTP 404 means the server could not find the requested resource. The server may be reachable, but the particular page or endpoint was not found.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 2
+  },
+  {
+    "id": "simple-06",
+    "complexity": "simple",
+    "prompt": "Convert 5 kilometers into meters.",
+    "reference_answer": "5 kilometers equals 5,000 meters because 1 kilometer is 1,000 meters. Calculation: 5 × 1,000 = 5,000 meters.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 2
+  },
+  {
+    "id": "simple-07",
+    "complexity": "simple",
+    "prompt": "What is the difference between a compiler and an interpreter?",
+    "reference_answer": "A compiler translates source code into another form, often machine code, before execution. An interpreter evaluates or executes code through an interpreter environment. Some language implementations combine both approaches.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 2
+  },
+  {
+    "id": "simple-08",
+    "complexity": "simple",
+    "prompt": "What is overfitting?",
+    "reference_answer": "Overfitting occurs when a model learns the training data too closely, including noise. It performs well on training data but poorly on new, unseen data.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 2
+  },
+  {
+    "id": "simple-09",
+    "complexity": "simple",
+    "prompt": "What is Git used for?",
+    "reference_answer": "Git is a version-control system that tracks file changes, supports branching and collaboration, and helps developers restore earlier versions of a project.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 2
+  },
+  {
+    "id": "simple-10",
+    "complexity": "simple",
+    "prompt": "Write a Python function to check whether an integer is even.",
+    "reference_answer": "```python\ndef is_even(n):\n    return n % 2 == 0\n\nprint(is_even(8)) # True\n```\n\nAn even integer has remainder zero when divided by two.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 3
+  },
+  {
+    "id": "moderate-01",
+    "complexity": "moderate",
+    "prompt": "A website becomes slow when many users log in at once. Give a troubleshooting plan.",
+    "reference_answer": "Reproduce the issue and measure response times. Inspect logs, CPU, memory, database connections, and network latency. Profile the login endpoint and identify slow queries or missing indexes. Use load tests to isolate the bottleneck. Optimize queries, add appropriate indexes, use connection pooling, cache safe repeated reads, or scale application instances. Repeat the same load test and monitor latency and errors.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 4
+  },
+  {
+    "id": "moderate-02",
+    "complexity": "moderate",
+    "prompt": "Design a simple student attendance database. Identify tables and relationships.",
+    "reference_answer": "Create Students(student_id, name, class_id), Classes(class_id, class_name), and Attendance(attendance_id, student_id, attendance_date, status). Students references Classes; each Attendance row references one Student. Add a unique constraint on (student_id, attendance_date) to prevent duplicate daily records.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 4
+  },
+  {
+    "id": "moderate-03",
+    "complexity": "moderate",
+    "prompt": "Explain how to build a spam email classifier.",
+    "reference_answer": "Collect labelled spam and non-spam emails, remove duplicates, and split data into train, validation, and test sets. Convert text into features using TF-IDF or embeddings. Train a classifier such as Multinomial Naive Bayes or Logistic Regression. Evaluate precision, recall, and F1-score, paying attention to false positives. Tune the threshold and monitor changing spam patterns.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 4
+  },
+  {
+    "id": "moderate-04",
+    "complexity": "moderate",
+    "prompt": "An online store has high cart abandonment. Suggest data-driven improvements.",
+    "reference_answer": "Measure the funnel from product view through cart, checkout, payment, and confirmation. Segment abandonment by device, region, and checkout step. Investigate hidden delivery fees, slow pages, forced registration, confusing forms, and payment failures. Test guest checkout, clearer pricing, fewer fields, and more payment options. Compare conversion using controlled experiments and monitor refunds and complaints.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 4
+  },
+  {
+    "id": "moderate-05",
+    "complexity": "moderate",
+    "prompt": "Write SQL to find the three highest-paid employees in each department.",
+    "reference_answer": "```sql\nSELECT department_id, employee_id, salary\nFROM (\n    SELECT department_id, employee_id, salary,\n        DENSE_RANK() OVER (\n            PARTITION BY department_id ORDER BY salary DESC\n        ) AS rnk\n    FROM employees\n) ranked\nWHERE rnk <= 3;\n```\n\nDENSE_RANK gives tied salaries the same rank, so more than three employees may be returned when there are ties.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 4
+  },
+  {
+    "id": "moderate-06",
+    "complexity": "moderate",
+    "prompt": "Explain a REST API request-response cycle with an example.",
+    "reference_answer": "A client sends an HTTP request to a resource endpoint, such as GET /api/products/42. The server validates it, runs application logic, reads the product, and returns a status and usually JSON. A successful response might be HTTP 200 with product data; HTTP 404 is appropriate if the product does not exist.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 4
+  },
+  {
+    "id": "moderate-07",
+    "complexity": "moderate",
+    "prompt": "A model has 98% training accuracy but 72% test accuracy. What would you investigate?",
+    "reference_answer": "The gap suggests overfitting, data leakage, or a train/test distribution mismatch. Check representative splitting and ensure preprocessing is fitted only on training data. Inspect class balance and metrics beyond accuracy. Try regularization, simpler models, feature selection, more representative data, and cross-validation. Keep a final untouched test set.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 5
+  },
+  {
+    "id": "moderate-08",
+    "complexity": "moderate",
+    "prompt": "Plan a secure password-reset workflow.",
+    "reference_answer": "Do not reveal whether an account exists. Generate a cryptographically random, single-use, short-lived token and store only its hash. Send the link to the verified email address. Rate-limit requests. After validation, hash the new password with a password-hashing algorithm such as Argon2id, invalidate the token, and consider revoking existing sessions. Never email the current password.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 5
+  },
+  {
+    "id": "moderate-09",
+    "complexity": "moderate",
+    "prompt": "Compare monolithic and microservice architectures for a small startup.",
+    "reference_answer": "A monolith is one deployable application and is usually simpler to build, test, and operate for a small team. Microservices can scale and deploy independently but add network failures, distributed tracing, data consistency, and operational complexity. A startup can begin with a well-structured monolith and split services when measurable needs justify it.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 5
+  },
+  {
+    "id": "moderate-10",
+    "complexity": "moderate",
+    "prompt": "Write a Python program to count word frequency in a sentence.",
+    "reference_answer": "```python\nfrom collections import Counter\nimport re\n\ndef word_counts(text):\n    words = re.findall(r\"[a-zA-Z0-9']+\", text.lower())\n    return Counter(words)\n\nprint(word_counts('AI is useful; AI is powerful.'))\n```\n\nThe function extracts lowercase words and counts each occurrence.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 5
+  },
+  {
+    "id": "complex-01",
+    "complexity": "complex",
+    "prompt": "Design an AI-powered public transport route planner for a country with buses, metro, and trains.",
+    "reference_answer": "Build a multimodal graph: stops and stations are nodes; services and transfers are edges with travel time, fare, frequency, and accessibility attributes. Ingest and normalize schedules such as GTFS where available, rail timetable data, operator updates, IDs, and coordinates. Use time-dependent shortest-path algorithms to account for waiting and transfers. Add real-time delays only when reliable feeds exist and label estimates. Validate against known journeys, monitor stale feeds, protect location history, and explain that schedules can change.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 6
+  },
+  {
+    "id": "complex-02",
+    "complexity": "complex",
+    "prompt": "Design a secure multi-tenant SaaS platform where each customer supplies their own LLM API keys.",
+    "reference_answer": "Authenticate every request and derive tenant identity from the verified session, not a client-supplied ID. Encrypt each customer's credentials at rest using authenticated encryption; keep the master key in a secrets manager or protected environment, separate from the database. Decrypt only in the backend at provider-call time. Enforce tenant-scoped authorization on every operation. Mask keys and never log secrets or return plaintext. Add rotation, deletion, rate limits, audit events without secrets, provider validation, and tests proving tenant A cannot access tenant B's keys. Define explicitly whether platform credentials may ever be used as fallback.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 6
+  },
+  {
+    "id": "complex-03",
+    "complexity": "complex",
+    "prompt": "Design a reliable LLM router that selects models by prompt complexity and falls back when a provider fails.",
+    "reference_answer": "Authenticate and validate the request, estimate complexity, map it to a tier, resolve that user's provider credentials, and call the tier's primary model. On retryable failure, attempt the secondary in the same tier; never silently downgrade a complex request. Classify errors such as authentication, quota, rate limit, timeout, and network failure. Use bounded timeouts, limited retries with backoff, and circuit breakers. Record actual provider/model, fallback status, latency, tokens, and known cost; keep unknown cost null. Test with mocks and separately verify live providers. Monitor success, latency, quality, and cost.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 6
+  },
+  {
+    "id": "complex-04",
+    "complexity": "complex",
+    "prompt": "A hospital wants an AI assistant to search clinical policies. Propose a safe architecture.",
+    "reference_answer": "Use retrieval-augmented generation over approved, version-controlled policy documents. Preserve section metadata and index documents for keyword and semantic search. Authenticate staff and filter retrieval by role and facility. Require answers to cite exact policy sections and versions. If evidence is missing or conflicting, abstain and direct staff to an approved escalation path. Do not diagnose patients or replace clinical judgment. Encrypt data, minimize personal information, audit access safely, and conduct clinical, security, and usability validation.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 6
+  },
+  {
+    "id": "complex-05",
+    "complexity": "complex",
+    "prompt": "Design a digital-payment fraud detection system and explain class imbalance.",
+    "reference_answer": "Stream transaction events into a feature pipeline using amount, velocity, device changes, account age, and historical behavior. Combine rules for known patterns with a supervised model such as gradient-boosted trees. Because fraud is rare, evaluate precision-recall, recall at a fixed false-positive rate, and financial loss prevented rather than accuracy alone. Use class weights or carefully applied resampling only on training data. Add human review for uncertain cases. Monitor drift, delayed labels, false declines, fairness, and adversarial adaptation.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 6
+  },
+  {
+    "id": "complex-06",
+    "complexity": "complex",
+    "prompt": "A company wants to migrate a monolith to microservices. Create a staged plan.",
+    "reference_answer": "Map business capabilities, dependencies, data ownership, and operational readiness. Add observability and automated tests first. Select a bounded context with low coupling and extract it behind an API gateway using the strangler pattern. Define contracts, authentication, retries, idempotency, tracing, and data-consistency rules. Avoid shared database writes. Run old and new paths in parallel where safe, compare outputs, gradually shift traffic, and retain rollback. Expand only when evidence shows benefits.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 6
+  },
+  {
+    "id": "complex-07",
+    "complexity": "complex",
+    "prompt": "Design an evaluation framework to compare six LLMs fairly.",
+    "reference_answer": "Create representative benchmark tasks with reference answers or explicit rubrics. Send equivalent prompts and generation settings to every model. Separate reference-based measures such as BLEU/ROUGE from semantic measures such as BERTScore and judge-based dimensions such as factuality and relevance. Validate automated judges against human review and check evaluator bias. Track per-prompt results and model aggregates: success rate, latency, tokens, and verified cost. Mark failures and missing values separately, never as zero. Publish metric definitions, weights, and benchmark version.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 7
+  },
+  {
+    "id": "complex-08",
+    "complexity": "complex",
+    "prompt": "A banking chatbot gives confident but incorrect answers. Propose mitigation and monitoring.",
+    "reference_answer": "Restrict answers to approved current sources using retrieval with citations. Require uncertainty and abstention when evidence is weak or contradictory. Use deterministic workflows for account actions and require authentication and confirmation for sensitive operations. Add prompt-injection defenses, output validation, data-loss prevention, and role-based access. Evaluate adversarial and realistic cases, review high-risk interactions, and monitor unsupported-claim rates, citation validity, escalation, complaints, and drift. Do not treat the model as the authority for regulated financial decisions.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 7
+  },
+  {
+    "id": "complex-09",
+    "complexity": "complex",
+    "prompt": "Design disaster recovery for a web application storing customer records.",
+    "reference_answer": "Define recovery time and recovery point objectives with business owners. Maintain encrypted automated backups in a separate account or region, protected against deletion and ransomware. Back up databases consistently and include configuration, key-recovery procedures, and deployment artifacts. Replication is not a substitute for backups. Document incident roles, restore order, traffic failover, and customer communication. Test restoration regularly in isolation and measure recovery time and data loss. Apply least privilege and retention policies.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 7
+  },
+  {
+    "id": "complex-10",
+    "complexity": "complex",
+    "prompt": "A generative AI system is expensive and slow. Propose a plan to reduce cost without unacceptable quality loss.",
+    "reference_answer": "Establish a baseline by task category: model, tokens, latency, success, and human-rated quality. Route simple tasks to smaller models and reserve stronger models for complex or low-confidence cases. Reduce unnecessary context through retrieval and summarization; cap outputs where appropriate. Cache only safe reusable responses. Use batching or streaming when supported and bounded retries. Test changes on a fixed benchmark and canary, monitoring quality, escalation, latency, and cost per successful task. Keep rollback and do not sacrifice required safety or accuracy.",
+    "source_pdf": "ORACTO_AI_30_Tier_Prompts_and_Reference_Answers.pdf",
+    "source_page": 7
+  }
+]

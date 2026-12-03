@@ -545,6 +545,36 @@ export function Playground() {
 
       {result && (
         <div className="space-y-6">
+          {/* Offline / Demo / Local Recovery Metadata Banner */}
+          {result.response_source && result.response_source !== "live_provider" && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-900 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-semibold">
+                    Response source:{" "}
+                    {result.response_source === "local_ollama"
+                      ? `Local Ollama (${result.model})`
+                      : "Local Knowledge Base"}
+                  </span>
+                  <span>
+                    Response type:{" "}
+                    {result.response_type === "local_model_generation"
+                      ? "Local Model Generation"
+                      : "Stored Reference Answer"}
+                  </span>
+                  <span>External API cost: $0.00</span>
+                  <span>API required: No</span>
+                </div>
+                {result.knowledge_confidence != null && (
+                  <span className="rounded-full border border-amber-300 bg-white px-2.5 py-0.5 font-semibold text-amber-800">
+                    Match confidence: {(result.knowledge_confidence * 100).toFixed(1)}%
+                    {result.knowledge_source_page ? ` · PDF p.${result.knowledge_source_page}` : ""}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Top Metrics Cards */}
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -552,7 +582,7 @@ export function Playground() {
                 { label: "Complexity", value: result.complexity, detail: `Confidence ${(result.confidence * 100).toFixed(1)}%` },
                 { label: "Selected model", value: result.model, detail: `Provider: ${result.provider}` },
                 { label: "Actual cost", value: result.actual_cost != null ? `$${result.actual_cost.toFixed(6)}` : "Unknown (pricing unverified)", detail: `Latency: ${result.latency_ms} ms` },
-                { label: "Quality", value: result.quality_score !== null ? `${(result.quality_score * 100).toFixed(1)}%` : "Pending", detail: result.verification_status },
+                { label: "Quality", value: result.quality_score !== null ? `${(result.quality_score * 100).toFixed(1)}%` : "N/A", detail: result.verification_status },
               ].map((item) => (
                 <div key={item.label} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                   <p className="text-xs font-medium uppercase tracking-[0.14em] text-slate-500">{item.label}</p>

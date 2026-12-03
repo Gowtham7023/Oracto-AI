@@ -122,9 +122,6 @@ export function MainLayout() {
         <div className="flex flex-1 flex-col p-5 overflow-y-auto">
           {/* Logo & Brand */}
           <div className="mb-8 flex items-center gap-3 px-2">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-100 text-indigo-600 shadow-sm ring-1 ring-indigo-100">
-              <Sparkles className="h-5 w-5" />
-            </div>
             <div>
               <p className="text-2xl font-semibold tracking-tight">ORACTO</p>
               <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500">

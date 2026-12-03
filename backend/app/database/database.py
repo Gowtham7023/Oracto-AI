@@ -5,10 +5,11 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
 from app.models.database_models import Base
-# Import auth, api_key & conversation models so Base.metadata.create_all() picks them up
+# Import auth, api_key, conversation & knowledge models so Base.metadata.create_all() picks them up
 import app.models.auth_models  # noqa: F401
 import app.models.api_key_models  # noqa: F401
 import app.models.conversation_models  # noqa: F401
+import app.models.knowledge_models  # noqa: F401
 
 # Resolve absolute path to canonical backend/oracto.db so working directory changes do not fork DB
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
@@ -114,6 +115,11 @@ def create_tables():
             "perplexity_score": "REAL",
             "hallucination_rate": "REAL",
             "rouge_score": "REAL",
+            "response_source": "VARCHAR(50) NOT NULL DEFAULT 'live_provider'",
+            "response_type": "VARCHAR(50) NOT NULL DEFAULT 'live_generation'",
+            "operating_mode": "VARCHAR(20) NOT NULL DEFAULT 'auto'",
+            "knowledge_record_id": "VARCHAR(32)",
+            "knowledge_confidence": "REAL",
         }
         with engine.begin() as connection:
             for name, column_type in missing_columns.items():
@@ -139,6 +145,15 @@ def create_tables():
                         "ADD COLUMN user_id INTEGER REFERENCES users(id)"
                     )
                 )
+
+    # ── seed persistent offline knowledge base (idempotent) ─────────────────
+    try:
+        from app.services.offline_knowledge_service import offline_knowledge_service
+
+        with SessionLocal() as seed_db:
+            offline_knowledge_service.ensure_seeded(seed_db)
+    except Exception:
+        pass
 
 
 def get_db():

@@ -16,6 +16,7 @@ from app.dependencies.auth import get_current_active_user, get_current_user
 from app.models.auth_models import User
 from app.models.database_models import Base
 from app.schemas.routing_config_schema import RoutingConfigUpdate
+from app.services.resilience_service import circuit_breaker
 from app.services.router_service import router_service
 
 
@@ -98,6 +99,13 @@ def reset_routing_config():
             }
         )
     )
+
+
+@pytest.fixture(autouse=True)
+def reset_circuit_breaker():
+    circuit_breaker.reset()
+    yield
+    circuit_breaker.reset()
 
 
 @pytest.fixture(autouse=True)

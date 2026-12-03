@@ -38,10 +38,21 @@ from app.services.cost_service import cost_service
 from app.services.escalation_service import escalation_service
 from app.services.generation_settings_service import generation_settings_service
 from app.services.model_service import model_service
+from app.services.offline_knowledge_service import (
+    KnowledgeMatch,
+    offline_knowledge_service,
+)
 from app.services.provider_service import provider_service
 from app.services.metrics_service import metrics_service
 from app.services.nlp_evaluation_service import nlp_evaluation_service
 from app.services.quality_service import quality_service
+from app.services.resilience_service import (
+    check_local_ollama_available,
+    circuit_breaker,
+    classify_provider_error,
+    execute_with_bounded_retry,
+    generate_with_local_ollama,
+)
 from app.services.router_service import (
     NoEligibleProviderError,
     router_service,
@@ -55,6 +66,22 @@ logger = logging.getLogger(__name__)
 @router.get("/models", response_model=list[ModelResponse])
 def get_models():
     return model_service.get_all_models()
+
+
+@router.get("/offline-knowledge")
+def list_offline_knowledge(db: Session = Depends(get_db)):
+    """Return the 30 canonical offline knowledge prompts and metadata."""
+    records = offline_knowledge_service.list_all_records(db=db)
+    return [
+        {
+            "id": r["id"],
+            "complexity": r["complexity"],
+            "prompt": r["prompt"],
+            "source_pdf": r["source_pdf"],
+            "source_page": r["source_page"],
+        }
+        for r in records
+    ]
 
 
 @router.get(
@@ -722,6 +749,153 @@ def retrain_classifier():
     }
 
 
+def _persist_and_build_offline_response(
+    *,
+    db: Session,
+    current_user: User,
+    request: CompletionRequest,
+    request_id: str,
+    complexity: str,
+    confidence: float,
+    required_tier: int,
+    gen_settings: dict,
+    active_conversation,
+    output: str,
+    provider_name: str,
+    model_name: str,
+    response_source: str,
+    response_type: str,
+    routing_reason: str,
+    fallback_used: bool,
+    fallback_reason: str | None,
+    attempted_models: list[dict],
+    latency_ms: int,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    kb_match: KnowledgeMatch | None = None,
+) -> dict:
+    """Persist and format a local knowledge base or local Ollama response."""
+    record = CompletionRecord(
+        user_id=current_user.id,
+        request_id=request_id,
+        prompt=request.prompt,
+        output=output,
+        complexity=complexity,
+        confidence=confidence,
+        required_tier=required_tier,
+        provider=provider_name,
+        model=model_name,
+        quality_tier=required_tier,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        estimated_cost=0.0,
+        actual_cost=0.0,
+        latency_ms=latency_ms,
+        quality_score=None,
+        verification_status="stored_reference" if kb_match else "local_model",
+        verification_method="offline_kb" if kb_match else "local_ollama",
+        primary_provider=provider_name,
+        primary_model=model_name,
+        final_provider=provider_name,
+        final_model=model_name,
+        fallback_used=fallback_used,
+        fallback_reason=fallback_reason,
+        quality_escalated=False,
+        initial_model=model_name,
+        initial_quality_score=None,
+        final_quality_score=None,
+        escalation_reason=None,
+        escalated=False,
+        routing_reason=routing_reason,
+        response_source=response_source,
+        response_type=response_type,
+        operating_mode=request.operating_mode,
+        knowledge_record_id=kb_match.record_id if kb_match else None,
+        knowledge_confidence=kb_match.confidence if kb_match else None,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
+    if active_conversation is None:
+        active_conversation = get_or_create_conversation_for_turn(
+            db=db,
+            user_id=current_user.id,
+            conversation_id=None,
+            first_prompt=request.prompt,
+        )
+    save_conversation_turn(
+        db=db,
+        conversation=active_conversation,
+        user_id=current_user.id,
+        user_prompt=request.prompt,
+        assistant_output=output,
+        request_id=request_id,
+        provider=provider_name,
+        model=model_name,
+        complexity=complexity,
+    )
+
+    return {
+        "request_id": request_id,
+        "conversation_id": active_conversation.id,
+        "output": output,
+        "complexity": complexity,
+        "confidence": confidence,
+        "required_tier": required_tier,
+        "model": model_name,
+        "provider": provider_name,
+        "quality_tier": required_tier,
+        "routing_reason": routing_reason,
+        "estimated_cost": 0.0,
+        "baseline_cost": 0.0,
+        "actual_cost": 0.0,
+        "cost_status": "verified",
+        "latency_ms": latency_ms,
+        "quality_score": None,
+        "verification_status": "stored_reference" if kb_match else "local_model",
+        "verification_method": "offline_kb" if kb_match else "local_ollama",
+        "quality": None,
+        "routing": {
+            "primary_provider": provider_name,
+            "primary_model": model_name,
+            "final_provider": provider_name,
+            "final_model": model_name,
+            "fallback_used": fallback_used,
+            "fallback_reason": fallback_reason,
+            "quality_escalated": False,
+            "initial_model": model_name,
+            "initial_quality_score": 0.0,
+            "final_quality_score": 0.0,
+            "escalation_reason": None,
+            "attempted_models": attempted_models,
+        },
+        "escalated": False,
+        "generation_settings": {
+            "mode": str(gen_settings["mode"]),
+            "temperature": float(gen_settings["temperature"]),
+            "max_tokens": int(gen_settings["max_tokens"]),
+        },
+        "inference_time_ms": latency_ms,
+        "bleu_score": None,
+        "perplexity_score": None,
+        "perplexity_status": "not_evaluated",
+        "perplexity_model": None,
+        "perplexity_evaluation_time_ms": None,
+        "hallucination_rate": None,
+        "rouge_score": None,
+        "evaluation": None,
+        "response_source": response_source,
+        "response_type": response_type,
+        "operating_mode": request.operating_mode,
+        "api_required": False,
+        "knowledge_record_id": kb_match.record_id if kb_match else None,
+        "knowledge_confidence": kb_match.confidence if kb_match else None,
+        "knowledge_source_pdf": kb_match.source_pdf if kb_match else None,
+        "knowledge_source_page": kb_match.source_page if kb_match else None,
+    }
+
+
 @router.post(
     "/completions",
     response_model=CompletionResponse,
@@ -796,9 +970,97 @@ def create_completion(
     )
     resolved_temperature = float(gen_settings["temperature"])
     resolved_max_tokens = int(gen_settings["max_tokens"])
+    tier_map = {"simple": 1, "moderate": 2, "complex": 3}
+    mode_required_tier = tier_map.get(complexity, 1)
 
     # -------------------------------------------------
-    # 3. Select primary model
+    # 2b. Operating Mode: DEMO or OFFLINE (no external API calls)
+    # -------------------------------------------------
+    if request.operating_mode in ("demo", "offline"):
+        kb_start = time.perf_counter()
+        kb_match = offline_knowledge_service.search(request.prompt, db=db)
+        kb_latency_ms = max(1, int((time.perf_counter() - kb_start) * 1000))
+
+        if kb_match is not None:
+            src = "demo_knowledge_base" if request.operating_mode == "demo" else "local_knowledge_base"
+            reason = (
+                f"Demo Mode: served stored reference answer ({kb_match.record_id}, match={kb_match.match_type}, confidence={kb_match.confidence:.2f})."
+                if request.operating_mode == "demo"
+                else f"Offline Mode: served stored reference answer ({kb_match.record_id}, match={kb_match.match_type}, confidence={kb_match.confidence:.2f})."
+            )
+            return _persist_and_build_offline_response(
+                db=db,
+                current_user=current_user,
+                request=request,
+                request_id=request_id,
+                complexity=complexity,
+                confidence=confidence,
+                required_tier=mode_required_tier,
+                gen_settings=gen_settings,
+                active_conversation=active_conversation,
+                output=kb_match.reference_answer,
+                provider_name="local_knowledge_base",
+                model_name="oracto-offline-kb-v1",
+                response_source=src,
+                response_type="stored_reference_answer",
+                routing_reason=reason,
+                fallback_used=False,
+                fallback_reason=None,
+                attempted_models=[],
+                latency_ms=kb_latency_ms,
+                kb_match=kb_match,
+            )
+
+        if request.operating_mode == "offline":
+            ollama_ok, local_model = check_local_ollama_available()
+            if ollama_ok and local_model:
+                try:
+                    local_res = generate_with_local_ollama(
+                        prompt=request.prompt,
+                        model=local_model,
+                        messages=llm_messages,
+                    )
+                    return _persist_and_build_offline_response(
+                        db=db,
+                        current_user=current_user,
+                        request=request,
+                        request_id=request_id,
+                        complexity=complexity,
+                        confidence=confidence,
+                        required_tier=mode_required_tier,
+                        gen_settings=gen_settings,
+                        active_conversation=active_conversation,
+                        output=local_res["output"],
+                        provider_name="ollama",
+                        model_name=local_model,
+                        response_source="local_ollama",
+                        response_type="local_model_generation",
+                        routing_reason=f"Offline Mode: generated locally via Ollama ({local_model}).",
+                        fallback_used=True,
+                        fallback_reason="No offline knowledge match; used local Ollama model.",
+                        attempted_models=[],
+                        latency_ms=int(local_res.get("provider_latency_ms", 0)),
+                        input_tokens=int(local_res.get("input_tokens", 0)),
+                        output_tokens=int(local_res.get("output_tokens", 0)),
+                    )
+                except Exception as exc:
+                    logger.warning("Local Ollama generation failed in offline mode: %s", exc)
+
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "message": (
+                    "Demo Mode only supports the 30 stored reference prompts."
+                    if request.operating_mode == "demo"
+                    else "Offline Mode: no matching stored knowledge found and no local Ollama model is available."
+                ),
+                "required_tier": mode_required_tier,
+                "attempted_models": [],
+            },
+        )
+
+    # -------------------------------------------------
+    # 3. Select primary model (AUTO mode)
     # -------------------------------------------------
 
     try:
@@ -809,6 +1071,71 @@ def create_completion(
             credentials_map=credentials_map,
         )
     except NoEligibleProviderError as exc:
+        # AUTO mode recovery: try offline knowledge base, then local Ollama
+        kb_start = time.perf_counter()
+        kb_match = offline_knowledge_service.search(request.prompt, db=db)
+        if kb_match is not None:
+            kb_latency_ms = max(1, int((time.perf_counter() - kb_start) * 1000))
+            return _persist_and_build_offline_response(
+                db=db,
+                current_user=current_user,
+                request=request,
+                request_id=request_id,
+                complexity=complexity,
+                confidence=confidence,
+                required_tier=exc.required_tier,
+                gen_settings=gen_settings,
+                active_conversation=active_conversation,
+                output=kb_match.reference_answer,
+                provider_name="local_knowledge_base",
+                model_name="oracto-offline-kb-v1",
+                response_source="local_knowledge_base",
+                response_type="stored_reference_answer",
+                routing_reason=(
+                    f"Automatic offline recovery: no cloud provider available; "
+                    f"served stored reference answer ({kb_match.record_id})."
+                ),
+                fallback_used=True,
+                fallback_reason="No eligible cloud provider configured; Local Knowledge Base fallback activated.",
+                attempted_models=exc.checked_models,
+                latency_ms=kb_latency_ms,
+                kb_match=kb_match,
+            )
+
+        ollama_ok, local_model = check_local_ollama_available()
+        if ollama_ok and local_model:
+            try:
+                local_res = generate_with_local_ollama(
+                    prompt=request.prompt,
+                    model=local_model,
+                    messages=llm_messages,
+                )
+                return _persist_and_build_offline_response(
+                    db=db,
+                    current_user=current_user,
+                    request=request,
+                    request_id=request_id,
+                    complexity=complexity,
+                    confidence=confidence,
+                    required_tier=exc.required_tier,
+                    gen_settings=gen_settings,
+                    active_conversation=active_conversation,
+                    output=local_res["output"],
+                    provider_name="ollama",
+                    model_name=local_model,
+                    response_source="local_ollama",
+                    response_type="local_model_generation",
+                    routing_reason=f"Automatic offline recovery: generated locally via Ollama ({local_model}).",
+                    fallback_used=True,
+                    fallback_reason="No cloud provider configured; local Ollama fallback used.",
+                    attempted_models=exc.checked_models,
+                    latency_ms=int(local_res.get("provider_latency_ms", 0)),
+                    input_tokens=int(local_res.get("input_tokens", 0)),
+                    output_tokens=int(local_res.get("output_tokens", 0)),
+                )
+            except Exception as local_exc:
+                logger.warning("Local Ollama recovery failed: %s", local_exc)
+
         raise HTTPException(
             status_code=503,
             detail={
@@ -884,18 +1211,38 @@ def create_completion(
         if request_started_at is None:
             request_started_at = time.perf_counter()
 
-    for model_config in models_to_try:
-        try:
-            result = provider_service.generate(
-                provider=model_config.provider,
-                model=model_config.model_id,
-                prompt=request.prompt,
-                temperature=resolved_temperature,
-                max_tokens=resolved_max_tokens,
-                on_request_start=mark_provider_request_start,
-                credentials=credentials_map.get(model_config.provider),
-                messages=llm_messages,
+    for model_idx, model_config in enumerate(models_to_try):
+        if circuit_breaker.is_open(current_user.id, model_config.provider):
+            attempted_models.append(
+                {
+                    "provider": model_config.provider,
+                    "model": model_config.model_id,
+                    "quality_tier": model_config.quality_tier,
+                    "status": "failed",
+                    "error_type": "CircuitOpen",
+                    "error_message": f"Circuit breaker temporarily open for {model_config.provider}.",
+                }
             )
+            continue
+
+        # Only retry transiently on the last provider; otherwise fail over immediately
+        per_provider_retries = 1 if model_idx == len(models_to_try) - 1 else 0
+
+        try:
+            result = execute_with_bounded_retry(
+                lambda mc=model_config: provider_service.generate(
+                    provider=mc.provider,
+                    model=mc.model_id,
+                    prompt=request.prompt,
+                    temperature=resolved_temperature,
+                    max_tokens=resolved_max_tokens,
+                    on_request_start=mark_provider_request_start,
+                    credentials=credentials_map.get(mc.provider),
+                    messages=llm_messages,
+                ),
+                max_retries=per_provider_retries,
+            )
+            circuit_breaker.record_success(current_user.id, model_config.provider)
 
             # Spans the first provider request through this response, including retries.
             if request_started_at is not None:
@@ -919,6 +1266,8 @@ def create_completion(
             break
 
         except Exception as exc:
+            err_cat = classify_provider_error(exc)
+            circuit_breaker.record_failure(current_user.id, model_config.provider, err_cat)
             if request_started_at is not None:
                 latency_ms = int(
                     (time.perf_counter() - request_started_at)
@@ -930,10 +1279,11 @@ def create_completion(
                 extra_secrets=user_secrets,
             )
             logger.warning(
-                "[ProviderCheck] %s / %s -> generation failed (%s): %s",
+                "[ProviderCheck] %s / %s -> generation failed (%s/%s): %s",
                 model_config.provider,
                 model_config.model_id,
                 type(exc).__name__,
+                err_cat,
                 error_message,
             )
             attempted_models.append(
@@ -948,13 +1298,81 @@ def create_completion(
             )
 
     # -------------------------------------------------
-    # 6. No valid model available
+    # 6. No valid model available -> Offline Knowledge & Local Ollama Recovery
     # -------------------------------------------------
 
     if (
         result is None
         or final_model_config is None
     ):
+        kb_start = time.perf_counter()
+        kb_match = offline_knowledge_service.search(request.prompt, db=db)
+        if kb_match is not None:
+            kb_latency_ms = max(1, int((time.perf_counter() - kb_start) * 1000))
+            return _persist_and_build_offline_response(
+                db=db,
+                current_user=current_user,
+                request=request,
+                request_id=request_id,
+                complexity=complexity,
+                confidence=confidence,
+                required_tier=required_tier,
+                gen_settings=gen_settings,
+                active_conversation=active_conversation,
+                output=kb_match.reference_answer,
+                provider_name="local_knowledge_base",
+                model_name="oracto-offline-kb-v1",
+                response_source="local_knowledge_base",
+                response_type="stored_reference_answer",
+                routing_reason=(
+                    f"API failure recovery: all eligible providers failed; "
+                    f"served stored reference answer ({kb_match.record_id}, confidence={kb_match.confidence:.2f})."
+                ),
+                fallback_used=True,
+                fallback_reason="All eligible LLM providers failed; Local Knowledge Base fallback activated.",
+                attempted_models=attempted_models,
+                latency_ms=kb_latency_ms,
+                kb_match=kb_match,
+            )
+
+        ollama_already_failed = any(
+            a.get("provider") == "ollama" for a in attempted_models
+        )
+        if not ollama_already_failed:
+            ollama_ok, local_model = check_local_ollama_available()
+            if ollama_ok and local_model:
+                try:
+                    local_res = generate_with_local_ollama(
+                        prompt=request.prompt,
+                        model=local_model,
+                        messages=llm_messages,
+                    )
+                    return _persist_and_build_offline_response(
+                        db=db,
+                        current_user=current_user,
+                        request=request,
+                        request_id=request_id,
+                        complexity=complexity,
+                        confidence=confidence,
+                        required_tier=required_tier,
+                        gen_settings=gen_settings,
+                        active_conversation=active_conversation,
+                        output=local_res["output"],
+                        provider_name="ollama",
+                        model_name=local_model,
+                        response_source="local_ollama",
+                        response_type="local_model_generation",
+                        routing_reason=f"API failure recovery: generated locally via Ollama ({local_model}).",
+                        fallback_used=True,
+                        fallback_reason="All cloud providers failed; local Ollama fallback used.",
+                        attempted_models=attempted_models,
+                        latency_ms=int(local_res.get("provider_latency_ms", 0)),
+                        input_tokens=int(local_res.get("input_tokens", 0)),
+                        output_tokens=int(local_res.get("output_tokens", 0)),
+                    )
+                except Exception as local_exc:
+                    logger.warning("Local Ollama recovery failed: %s", local_exc)
+
         failure_details = "; ".join(
             f"{attempt['provider']}/{attempt['model']}: "
             f"{attempt.get('error_message') or attempt['error_type']}"

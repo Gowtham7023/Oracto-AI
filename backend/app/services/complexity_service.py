@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, classification_report
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
@@ -21,6 +21,8 @@ class ClassifierState:
     test_samples: int
     accuracy: float
     classification_report: dict[str, Any]
+    confusion_matrix: list[list[int]]
+    model_version: str = "v1.0-baseline"
 
 
 class ComplexityService:
@@ -90,6 +92,7 @@ class ComplexityService:
         candidate_model.fit(x_train, y_train)
 
         y_pred = candidate_model.predict(x_test)
+        cm = confusion_matrix(y_test, y_pred, labels=self.CLASSES).tolist()
 
         return ClassifierState(
             model=candidate_model,
@@ -102,6 +105,7 @@ class ComplexityService:
                 output_dict=True,
                 zero_division=0,
             ),
+            confusion_matrix=cm,
         )
 
     def retrain(self) -> dict[str, Any]:
@@ -113,11 +117,13 @@ class ComplexityService:
         state = self._state
         return {
             "model_type": "LogisticRegression",
+            "model_version": state.model_version,
             "training_samples": state.training_samples,
             "test_samples": state.test_samples,
             "accuracy": state.accuracy,
             "classes": self.CLASSES.copy(),
             "classification_report": state.classification_report,
+            "confusion_matrix": state.confusion_matrix,
         }
 
     def analyze(self, prompt: str) -> dict[str, Any]:

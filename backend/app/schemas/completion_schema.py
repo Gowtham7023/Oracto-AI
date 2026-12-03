@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from app.schemas.evaluation_schema import NlpEvaluationDetail
@@ -51,6 +53,10 @@ class GenerationSettingsResponse(BaseModel):
 class CompletionRequest(BaseModel):
     prompt: str = Field(min_length=1)
     conversation_id: str | None = Field(default=None, description="Optional existing conversation ID for continuous chat")
+    operating_mode: Literal["auto", "offline", "demo"] = Field(
+        default="auto",
+        description="Operating mode: auto (normal routing + offline fallback), offline (local KB + local Ollama only), demo (30 stored reference answers)",
+    )
     generation_mode: str = Field(default="automatic")
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, gt=0)
@@ -95,3 +101,12 @@ class CompletionResponse(BaseModel):
     hallucination_rate: float | None = None
     rouge_score: float | None = None
     evaluation: NlpEvaluationDetail | None = None
+
+    response_source: str = "live_provider"
+    response_type: str = "live_generation"
+    operating_mode: str = "auto"
+    api_required: bool = True
+    knowledge_record_id: str | None = None
+    knowledge_confidence: float | None = None
+    knowledge_source_pdf: str | None = None
+    knowledge_source_page: int | None = None

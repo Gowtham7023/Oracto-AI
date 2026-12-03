@@ -147,6 +147,7 @@ export interface GenerationSettings {
 export interface CompletionRequest {
   prompt: string;
   conversation_id?: string;
+  operating_mode?: "auto" | "offline" | "demo";
   generation_mode?: "automatic" | "manual";
   temperature?: number;
   max_tokens?: number;
@@ -211,6 +212,14 @@ export interface CompletionResponse {
   hallucination_rate: number | null;
   rouge_score: number | null;
   evaluation?: NlpEvaluationDetail | null;
+  response_source?: string;
+  response_type?: string;
+  operating_mode?: string;
+  api_required?: boolean;
+  knowledge_record_id?: string | null;
+  knowledge_confidence?: number | null;
+  knowledge_source_pdf?: string | null;
+  knowledge_source_page?: number | null;
 }
 
 export interface RequestRecord {

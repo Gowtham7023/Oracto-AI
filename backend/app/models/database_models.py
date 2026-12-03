@@ -146,6 +146,34 @@ class CompletionRecord(Base):
         server_default=text("0"),
     )
 
+    response_source: Mapped[str] = mapped_column(
+        String(50),
+        default="live_provider",
+        server_default=text("'live_provider'"),
+    )
+
+    response_type: Mapped[str] = mapped_column(
+        String(50),
+        default="live_generation",
+        server_default=text("'live_generation'"),
+    )
+
+    operating_mode: Mapped[str] = mapped_column(
+        String(20),
+        default="auto",
+        server_default=text("'auto'"),
+    )
+
+    knowledge_record_id: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+    )
+
+    knowledge_confidence: Mapped[float | None] = mapped_column(
+        Float,
+        nullable=True,
+    )
+
     initial_model: Mapped[str] = mapped_column(
         String(100),
         default="",
