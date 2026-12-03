@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import logging
 import math
+import os
 import threading
 import time
 from typing import Any
@@ -75,6 +76,11 @@ class PerplexityService:
         """
         if self.is_loaded():
             return True
+
+        if os.getenv("ENABLE_LOCAL_PERPLEXITY", "true").strip().lower() == "false":
+            self._load_failed = True
+            self._load_error = "Local perplexity scorer disabled via ENABLE_LOCAL_PERPLEXITY=false."
+            return False
 
         if self._load_failed:
             return False

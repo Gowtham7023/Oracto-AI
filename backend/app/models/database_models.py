@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, false, text, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -132,7 +132,7 @@ class CompletionRecord(Base):
     fallback_used: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
-        server_default=text("0"),
+        server_default=false(),
     )
 
     fallback_reason: Mapped[str | None] = mapped_column(
@@ -143,7 +143,7 @@ class CompletionRecord(Base):
     quality_escalated: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
-        server_default=text("0"),
+        server_default=false(),
     )
 
     response_source: Mapped[str] = mapped_column(
@@ -325,7 +325,7 @@ class UserRoutingConfig(Base):
     enable_escalation: Mapped[bool] = mapped_column(
         Boolean,
         default=True,
-        server_default=text("1"),
+        server_default=true(),
     )
 
     created_at: Mapped[datetime] = mapped_column(

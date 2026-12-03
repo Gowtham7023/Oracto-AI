@@ -25,6 +25,7 @@ class _AuthSettings(BaseSettings):
     refresh_token_expire_days: int = 7
     # Set to False for local HTTP development; set to True for production HTTPS
     cookie_secure: bool = False
+    cookie_samesite: str = "lax"
 
     model_config = SettingsConfigDict(
         env_file=(str(_ROOT_ENV), str(_BACKEND_ENV)),
@@ -54,3 +55,4 @@ JWT_ALGORITHM: str = _settings.jwt_algorithm
 ACCESS_TOKEN_EXPIRE_MINUTES: int = _settings.access_token_expire_minutes
 REFRESH_TOKEN_EXPIRE_DAYS: int = _settings.refresh_token_expire_days
 COOKIE_SECURE: bool = _settings.cookie_secure
+COOKIE_SAMESITE: str = _settings.cookie_samesite

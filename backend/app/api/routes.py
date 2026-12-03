@@ -4,6 +4,8 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+
+from app.core.rate_limit import rate_limit_completions
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -899,6 +901,7 @@ def _persist_and_build_offline_response(
 @router.post(
     "/completions",
     response_model=CompletionResponse,
+    dependencies=[Depends(rate_limit_completions)],
 )
 def create_completion(
     request: CompletionRequest,

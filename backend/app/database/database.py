@@ -15,18 +15,37 @@ import app.models.knowledge_models  # noqa: F401
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 _DEFAULT_DB_PATH = _BACKEND_DIR / "oracto.db"
 
-DATABASE_URL = os.getenv(
-    "ORACTO_DATABASE_URL",
-    f"sqlite:///{_DEFAULT_DB_PATH.as_posix()}",
-)
+
+def _resolve_database_url() -> str:
+    raw = (
+        os.getenv("DATABASE_URL")
+        or os.getenv("ORACTO_DATABASE_URL")
+        or f"sqlite:///{_DEFAULT_DB_PATH.as_posix()}"
+    ).strip()
+    # Normalize Render/Neon postgres:// or postgresql:// URLs to psycopg v3 driver
+    if raw.startswith("postgres://"):
+        return "postgresql+psycopg://" + raw[len("postgres://"):]
+    if raw.startswith("postgresql://") and "+psycopg" not in raw:
+        return "postgresql+psycopg://" + raw[len("postgresql://"):]
+    return raw
 
 
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={
-        "check_same_thread": False,
-    },
-)
+DATABASE_URL = _resolve_database_url()
+IS_SQLITE = DATABASE_URL.startswith("sqlite")
+
+if IS_SQLITE:
+    engine = create_engine(
+        DATABASE_URL,
+        connect_args={"check_same_thread": False},
+    )
+else:
+    engine = create_engine(
+        DATABASE_URL,
+        pool_pre_ping=True,
+        pool_recycle=300,
+        pool_size=5,
+        max_overflow=5,
+    )
 
 
 SessionLocal = sessionmaker(
@@ -91,9 +110,10 @@ def create_tables():
     Base.metadata.create_all(
         bind=engine,
     )
-    # ── safe migrations for completion_records ──────────────────────────────
+    # ── safe migrations for completion_records (SQLite legacy DBs only) ─────
     insp = inspect(engine)
-    if insp.has_table("completion_records"):
+    is_sqlite = engine.dialect.name == "sqlite"
+    if is_sqlite and insp.has_table("completion_records"):
         columns = {col["name"] for col in insp.get_columns("completion_records")}
         missing_columns = {
             "user_id": "INTEGER REFERENCES users(id)",
@@ -134,8 +154,8 @@ def create_tables():
             # Ensure actual_cost is nullable on legacy databases
             _migrate_actual_cost_nullable(connection)
 
-    # ── safe migrations for benchmark_runs ──────────────────────────────────
-    if insp.has_table("benchmark_runs"):
+    # ── safe migrations for benchmark_runs (SQLite legacy DBs only) ──────────
+    if is_sqlite and insp.has_table("benchmark_runs"):
         bench_columns = {col["name"] for col in insp.get_columns("benchmark_runs")}
         if "user_id" not in bench_columns:
             with engine.begin() as connection:

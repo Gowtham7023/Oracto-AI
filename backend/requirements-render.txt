@@ -1,0 +1,17 @@
+# Lightweight production dependencies for Render Free Web Service (512 MB RAM)
+# Excludes PyTorch/Transformers (~600-750 MB RAM with DistilGPT-2) to stay well under 512 MB.
+fastapi
+uvicorn
+pydantic-settings
+pydantic[email]
+sqlalchemy
+psycopg[binary]>=3.2.0
+pyyaml
+scikit-learn
+joblib
+requests
+openai
+# Authentication
+argon2-cffi>=23.1.0
+python-jose[cryptography]>=3.3.0
+python-multipart>=0.0.9

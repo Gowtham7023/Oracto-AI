@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.crypto import mask_secret
+from app.core.rate_limit import rate_limit_api_key_test
 from app.database.database import get_db
 from app.dependencies.auth import get_current_active_user
 from app.models.auth_models import User
@@ -91,7 +92,11 @@ def remove_api_key(
     return None
 
 
-@router.post("/{provider}/test", response_model=ApiKeyTestResponse)
+@router.post(
+    "/{provider}/test",
+    response_model=ApiKeyTestResponse,
+    dependencies=[Depends(rate_limit_api_key_test)],
+)
 def test_api_key_connection(
     provider: str,
     payload: ApiKeyTestRequest | None = None,

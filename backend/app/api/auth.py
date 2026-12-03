@@ -17,7 +17,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from pydantic import ValidationError
 
-from app.core.auth_config import COOKIE_SECURE
+from app.core.auth_config import COOKIE_SAMESITE, COOKIE_SECURE
+from app.core.rate_limit import rate_limit_auth
 from app.database.database import get_db
 from app.dependencies.auth import get_current_active_user
 from app.models.auth_models import RefreshToken, User
@@ -37,7 +38,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 # Cookie configuration
 _COOKIE_NAME = "refresh_token"
 _COOKIE_PATH = "/api/v1/auth"
-_COOKIE_SAMESITE = "strict"
+_COOKIE_SAMESITE = COOKIE_SAMESITE
 
 
 def _set_refresh_cookie(response: Response, raw_token: str, expires_at: datetime) -> None:
@@ -65,7 +66,12 @@ def _clear_refresh_cookie(response: Response) -> None:
 
 # ── POST /auth/register ───────────────────────────────────────────────────────
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit_auth)],
+)
 def register(
     body: UserRegisterRequest,
     db: Session = Depends(get_db),
@@ -104,7 +110,11 @@ def register(
 
 # ── POST /auth/login ──────────────────────────────────────────────────────────
 
-@router.post("/login", response_model=TokenResponse)
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit_auth)],
+)
 def login(
     body: UserLoginRequest,
     response: Response,
